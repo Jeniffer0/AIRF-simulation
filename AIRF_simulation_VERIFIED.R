@@ -1,5 +1,5 @@
 # =============================================================================
-# AIRF Monte Carlo Simulation — VERIFIED against IRA Kenya Real Data
+# AIRF Monte Carlo Simulation — OCCURRENCE EXCESS-OF-LOSS MODEL (v2)
 # Paper: Actuarial Design of a Continental Insurer Resolution Facility for
 #        Africa (AIRF): A Compound Poisson Excess-of-Loss Model
 # Manuscript: EUAJ-D-26-00062-R2
@@ -11,7 +11,8 @@
 #   Files: IRA_Kenya_Annual_Statistics_2023.xlsx
 #          IRA_Kenya_Annual_Statistics_2024.xlsx
 # =============================================================================
-# CHANGES FROM v1 (R2 revision):
+#
+# CHANGES FROM v1 (R2 revision — AIRF_simulation_VERIFIED.R):
 #   1. Corrected common-shock simulation: shared Poisson intensity is q*lambda
 #      (not lambda*rho*n as in v1). Marginal country frequency is preserved at lambda.
 #   2. Added VaR(99.5%) convergence comparison (200k vs 500k iterations).
@@ -21,6 +22,38 @@
 #   5. 2023 death-claim count reconciled with Appendix 45 raw data.
 #   6. Sensitivity scenarios now all use 500k iterations.
 #   7. Removed unsubstantiated "policy-calibrated" print statement.
+#
+# CHANGES IN v2 (Option A — occurrence XL, deductible consistency, coverage cap):
+#   8.  Contractual structure corrected to occurrence excess-of-loss.
+#       Each Poisson event N_i represents the statutory management episode of
+#       one insurer in country i (one "activation event" per Appendix A.6).
+#       X_ij is the cumulative eligible resolution loss from that episode.
+#       The deductible D and cap 10*D apply separately to each activation event:
+#         Y_ij = min( max(X_ij - D, 0),  10*D )
+#         Y_i  = sum_j Y_ij   (annual aggregate recovery for member i)
+#       Previously the model applied max(S_i - D, 0) to the annual aggregate
+#       S_i = sum_j X_ij — an aggregate stop-loss structure inconsistent with
+#       Appendix A.6's per-activation-event cap.
+#   9.  Deductible corrected from KSh 1,500m (Kenya-specific) to KSh 487.5m,
+#       consistent with the stylised pool-average GEP of KSh 65,000m:
+#         L_pool = 0.5% x 65,000 = 325m
+#         D      = 1.5 x 325    = 487.5m
+#       Previously D=1,500m was Kenya's actual deductible (derived from Kenya's
+#       GEP of KSh 201,422m); applying it to stylised members with GEP of
+#       KSh 65,000m was inconsistent.
+#  10.  D=1.0xL sensitivity row corrected: D_s = 325m = 1.0 x L_pool.
+#       Previously D_s=1,000m was anchored to Kenya's actual levy income.
+#
+# VARIABLE GLOSSARY (occurrence XL model):
+#   X_ij   : cumulative eligible resolution loss, insurer j in country i (KSh m)
+#   N_i    : number of insurer statutory management episodes in country i in year t
+#            (Poisson(lambda), one per activation event)
+#   D      : per-activation-event deductible = 1.5 * L_pool (KSh m)
+#   L_pool : stylised pool-average annual levy income = 0.5% * GEP_pool (KSh m)
+#   Y_ij   : AIRF recovery from activation event j in country i
+#            = min( max(X_ij - D, 0),  10*D )
+#   Y_i    : annual aggregate AIRF recovery for member i = sum_j Y_ij
+#   Y_pool : annual pool liability = sum_i Y_i  (KSh m, then converted to USD)
 # =============================================================================
 
 # ── SECTION 0: Raw data extraction (optional verification) ───────────────────
@@ -131,45 +164,84 @@ cat(sprintf("PCF adequacy:    %.1f%%   [63.1%%]  %s\n",
 
 
 # ── SECTION 2: Model parameters ───────────────────────────────────────────────
+# Severity: X_ij ~ Lognormal(mu_ln, sigma_ln)
+# X_ij = cumulative eligible resolution loss from activation event j in country i.
+# Calibrated to Kenya ICL distribution (Risk Object B; see manuscript Section 4.3).
 mu_X     <- 2000.0   # design severity mean (KSh millions)
 CV_X     <- 1.5      # design CV (stress-oriented; empirical 0.780 not directly comparable)
 sigma_ln <- sqrt(log(1 + CV_X^2))
 mu_ln    <- log(mu_X) - 0.5*sigma_ln^2
+
+# Frequency: N_i ~ Poisson(lambda)
+# N_i = number of activation events (insurer statutory management episodes) in
+# country i during one simulated year. Each episode is an independent Poisson draw.
 lambda   <- 0.25     # Poisson rate: 5 events / 20 years (2005-2024, Kenya-anchored)
-D        <- 1500.0   # aggregate deductible (KSh millions)
-n        <- 8        # stylised founding member countries
+
+# Deductible and cap (occurrence XL structure; Appendix A.6):
+# D     = per-activation-event deductible = 1.5 * L_pool
+# L_pool = 0.5% * GEP_pool = 0.005 * 65,000 = 325m
+# D     = 1.5 * 325 = 487.5m
+# Cap   = 10 * D = 4,875m  per activation event (Appendix A.6)
 GEP_pool <- 65000.0  # pool-average Insurance Revenue proxy (KSh millions)
+L_pool   <- 0.005 * GEP_pool   # = 325m: modelled levy income per stylised member
+D        <- 1.5 * L_pool       # = 487.5m: per-activation-event deductible
+Cap_mult <- 10.0               # coverage limit multiplier per Appendix A.6
+
+n        <- 8        # stylised founding member countries
 USD_rate <- 130.0    # KSh per USD (calibration-period spot rate, 2005-2024)
 
 cat(sprintf("\nLognormal parameters:\n  sigma_ln = %.4f  [1.086]\n  mu_ln    = %.4f  [7.012]\n",
     sigma_ln, mu_ln))
+cat(sprintf("Deductible D = %.1f m  (= 1.5 x L_pool = 1.5 x %.1f)\n", D, L_pool))
+cat(sprintf("Coverage cap = %.1f m  (= %.0f x D) per activation event\n", Cap_mult*D, Cap_mult))
 
 
 # ── SECTION 3: Simulation functions ──────────────────────────────────────────
-# Single-country aggregate stop-loss Y(i) = max(S(i) - D, 0)
-sim_Yi <- function(n_sims, lam_i, mu_ln, sigma_ln, D) {
+
+# OCCURRENCE EXCESS-OF-LOSS: single-country annual aggregate recovery Y_i
+#
+# For each simulated year:
+#   Draw N_i ~ Poisson(lam_i): number of activation events in country i.
+#   For each event j = 1..N_i, draw X_ij ~ Lognormal(mu_ln, sigma_ln):
+#     cumulative eligible resolution loss from that statutory management episode.
+#   Apply deductible and cap PER EVENT (Appendix A.6: "per activation event"):
+#     Y_ij = min( max(X_ij - D, 0),  cap_mult * D )
+#   Annual aggregate recovery for country i:
+#     Y_i = sum_j Y_ij
+#
+# This is an occurrence XL structure, NOT an aggregate stop-loss.
+# It is consistent with Appendix A.6's per-activation-event coverage limit.
+sim_Yi <- function(n_sims, lam_i, mu_ln, sigma_ln, D, cap_mult = 10) {
   sapply(rpois(n_sims, lam_i), function(k) {
-    if (k == 0) return(0)
-    max(sum(rlnorm(k, mu_ln, sigma_ln)) - D, 0)
+    if (k == 0L) return(0)
+    # Draw k event-level resolution losses (one per activation event)
+    event_losses <- rlnorm(k, mu_ln, sigma_ln)
+    # Apply deductible and cap separately to each activation event
+    recoveries <- pmin(pmax(event_losses - D, 0), cap_mult * D)
+    sum(recoveries)
   })
 }
 
-# Pool simulation with CORRECT common-shock model
-# Z_0 ~ Pois(q * lambda): one draw shared across ALL countries each sim
-# Z_i ~ Pois((1-q) * lambda): idiosyncratic per country
-# N_i = Z_i + Z_0  =>  E[N_i] = lambda (marginal intensity preserved)
-sim_pool_q <- function(n_sims, lam, q, mu_ln, sigma_ln, D, n_co) {
+# Pool simulation with CORRECT common-shock model (occurrence XL)
+# Z_0 ~ Pois(q * lambda): one draw shared across ALL countries each sim year.
+# Z_i ~ Pois((1-q) * lambda): idiosyncratic per country.
+# N_i = Z_i + Z_0  =>  E[N_i] = lambda (marginal intensity preserved).
+# Common shock shares FREQUENCY only; each country draws independent severities.
+# Recovery cap applied per activation event within each country (occurrence XL).
+sim_pool_q <- function(n_sims, lam, q, mu_ln, sigma_ln, D, n_co, cap_mult = 10) {
   lam_shared <- q * lam
   lam_indiv  <- (1 - q) * lam
-  Z0     <- rpois(n_sims, lam_shared)        # common shock count (length n_sims)
-  Z_indiv <- matrix(rpois(n_sims * n_co, lam_indiv), nrow=n_co)  # (n_co x n_sims)
-  
+  Z0      <- rpois(n_sims, lam_shared)                        # shared shock events
+  Z_indiv <- matrix(rpois(n_sims * n_co, lam_indiv), nrow = n_co)  # (n_co x n_sims)
+
   pool <- numeric(n_sims)
-  for (i in 1:n_co) {
+  for (i in seq_len(n_co)) {
     N_i <- Z0 + Z_indiv[i, ]
     pool <- pool + sapply(N_i, function(k) {
-      if (k == 0) return(0)
-      max(sum(rlnorm(k, mu_ln, sigma_ln)) - D, 0)
+      if (k == 0L) return(0)
+      event_losses <- rlnorm(k, mu_ln, sigma_ln)
+      recoveries   <- pmin(pmax(event_losses - D, 0), cap_mult * D)
+      sum(recoveries)
     })
   }
   pool
@@ -178,71 +250,83 @@ sim_pool_q <- function(n_sims, lam, q, mu_ln, sigma_ln, D, n_co) {
 
 # ── SECTION 4: Baseline results ───────────────────────────────────────────────
 cat("\n=== BASELINE MONTE CARLO (seed=2026, N=500,000) ===\n")
+cat("Model: occurrence XL; D=487.5m; cap=10D=4,875m per activation event\n\n")
 
 N_sim <- 500000
 set.seed(2026)
-Y_single <- sim_Yi(N_sim, lambda, mu_ln, sigma_ln, D)
+Y_single <- sim_Yi(N_sim, lambda, mu_ln, sigma_ln, D, cap_mult = Cap_mult)
 
 set.seed(2026)
-Y_pool <- sim_pool_q(N_sim, lambda, q=0, mu_ln, sigma_ln, D, n)
+Y_pool <- sim_pool_q(N_sim, lambda, q = 0, mu_ln, sigma_ln, D, n, cap_mult = Cap_mult)
 
 E_Yi    <- mean(Y_single)
 E_pool  <- mean(Y_pool) / USD_rate
 SD_pool <- sd(Y_pool) / USD_rate
 VaR_995  <- quantile(Y_pool, 0.995) / USD_rate
 VaR_9975 <- quantile(Y_pool, 0.9975) / USD_rate
-# Capital sufficiency: P(Y_pool <= F) using <= (not strict <)
 cap_suff <- mean(Y_pool / USD_rate <= 200) * 100
 
-cat(sprintf("E[Y(i)]       = KSh %.1f m  [267.9]\n", E_Yi))
-cat(sprintf("E[Y_pool]     = USD %.2f m  [16.47]\n", E_pool))
-cat(sprintf("SD[Y_pool]    = USD %.2f m  [33.17]\n", SD_pool))
-cat(sprintf("VaR(99.5%%)   = USD %.1f m   [192.7]\n", VaR_995))
-cat(sprintf("VaR(99.75%%)  = USD %.1f m   [240.9]\n", VaR_9975))
-cat(sprintf("Cap suff <=   = %.2f%%       [99.55]\n", cap_suff))
+cat(sprintf("E[Y(i)]       = KSh %.1f m  [v2: TBD after official R run]\n", E_Yi))
+cat(sprintf("E[Y_pool]     = USD %.2f m  [v2: TBD]\n", E_pool))
+cat(sprintf("SD[Y_pool]    = USD %.2f m  [v2: TBD]\n", SD_pool))
+cat(sprintf("VaR(99.5%%)   = USD %.1f m   [v2: TBD]\n", VaR_995))
+cat(sprintf("VaR(99.75%%)  = USD %.1f m   [v2: TBD]\n", VaR_9975))
+cat(sprintf("Cap suff <=   = %.2f%%       [v2: TBD]\n", cap_suff))
 
 
 # ── SECTION 5: Premium derivation ─────────────────────────────────────────────
+# Pure risk rate = E[Y_i] / GEP_pool, where E[Y_i] is the expected annual
+# aggregate occurrence XL recovery for one stylised member.
+# Premium denominator is pool-average GEP (KSh 65,000m); see Section 4.8.2.
 cat("\n=== PREMIUM ===\n")
-pure_rate  <- E_Yi / GEP_pool * 100
-loaded_rate <- pure_rate * 1.13
-premium_KSh <- loaded_rate / 100 * GEP_pool
-premium_USD <- premium_KSh / USD_rate * 1e6
+pure_rate   <- E_Yi / GEP_pool * 100          # as % of stylised GEP
+loaded_rate <- pure_rate * 1.13               # 13% loading
+premium_KSh <- loaded_rate / 100 * GEP_pool  # KSh millions
+premium_USD <- premium_KSh / USD_rate * 1e6  # USD per year per member
 cat(sprintf("Pure rate = %.3f%%  Loaded = %.3f%%  Premium = USD %s/year\n",
-    pure_rate, loaded_rate, format(round(premium_USD), big.mark=",")))
+    pure_rate, loaded_rate, format(round(premium_USD), big.mark = ",")))
 
 
 # ── SECTION 6: Sensitivity analysis ──────────────────────────────────────────
 cat("\n=== SENSITIVITY ANALYSIS (N=500,000 each, seed=2026) ===\n")
+cat("All scenarios use occurrence XL structure with per-event D and cap.\n\n")
 
-run_scen <- function(label, lam_s, mu_X_s, CV_s, D_s, n_s, q_s, seed=2026, N=500000) {
+# D=1.0xL sensitivity uses D_s = 1.0 * L_pool = 325m (corrected from 1,000m,
+# which was Kenya's actual levy income, inconsistent with stylised GEP).
+
+run_scen <- function(label, lam_s, mu_X_s, CV_s, D_s, n_s, q_s,
+                     seed = 2026, N = 500000, cap_mult = Cap_mult) {
   sig_s <- sqrt(log(1 + CV_s^2))
-  mln_s <- log(mu_X_s) - 0.5*sig_s^2
+  mln_s <- log(mu_X_s) - 0.5 * sig_s^2
   set.seed(seed)
-  Yp <- sim_pool_q(N, lam_s, q_s, mln_s, sig_s, D_s, n_s)
+  Yp      <- sim_pool_q(N, lam_s, q_s, mln_s, sig_s, D_s, n_s, cap_mult = cap_mult)
   var_995 <- quantile(Yp, 0.995) / USD_rate
   sol     <- mean(Yp / USD_rate <= 200) * 100
-  flag    <- if(sol >= 99.5) "ABOVE" else "BELOW"
-  cat(sprintf("  %-50s VaR=%5.0fm  Suff=%.1f%%  [%s]\n", label, var_995, sol, flag))
-  invisible(list(var=var_995, suff=sol))
+  flag    <- if (sol >= 99.5) "ABOVE" else "BELOW"
+  cat(sprintf("  %-55s VaR=%5.0fm  Suff=%.1f%%  [%s]\n",
+              label, var_995, sol, flag))
+  invisible(list(var = var_995, suff = sol))
 }
 
-run_scen("lambda=0.10 (low instability)",                    0.10, mu_X, CV_X, D,    n, 0)
-run_scen("lambda=0.25 (baseline, q=0)",                      0.25, mu_X, CV_X, D,    n, 0)
-run_scen("lambda=0.35 (stress; rounded from 0.38)",          0.35, mu_X, CV_X, D,    n, 0)
-run_scen("lambda=0.50 (crisis, doubled)",                    0.50, mu_X, CV_X, D,    n, 0)
-run_scen("Mean=3,000m (haircut sensitivity)",                 0.25, 3000, CV_X, D,    n, 0)
-run_scen("CV=2.0 (heavier tail)",                            0.25, mu_X, 2.0,  D,    n, 0)
-run_scen("D=1.0xL (reduced deductible)",                     0.25, mu_X, CV_X, 1000, n, 0)
-run_scen("q=0.20 (moderate common-shock)",                   0.25, mu_X, CV_X, D,    n, 0.20)
-run_scen("q=0.40 (strong common-shock)",                     0.25, mu_X, CV_X, D,    n, 0.40)
+run_scen("lambda=0.10 (low instability)",                       0.10, mu_X, CV_X, D,       n, 0)
+run_scen("lambda=0.25 (baseline, q=0)",                         0.25, mu_X, CV_X, D,       n, 0)
+run_scen("lambda=0.35 (stress; rounded from 0.38)",             0.35, mu_X, CV_X, D,       n, 0)
+run_scen("lambda=0.50 (crisis, doubled)",                       0.50, mu_X, CV_X, D,       n, 0)
+run_scen("Mean=3,000m (haircut sensitivity)",                    0.25, 3000, CV_X, D,       n, 0)
+run_scen("CV=2.0 (heavier tail)",                               0.25, mu_X, 2.0,  D,       n, 0)
+run_scen("D=1.0xL (reduced deductible; D=L_pool=325m)",         0.25, mu_X, CV_X, L_pool,  n, 0)
+run_scen("q=0.20 (moderate common-shock)",                      0.25, mu_X, CV_X, D,       n, 0.20)
+run_scen("q=0.40 (strong common-shock)",                        0.25, mu_X, CV_X, D,       n, 0.40)
 
 
-# ── SECTION 7: Convergence check (99.5% and 99.75%) ──────────────────────────
-cat("\n=== CONVERGENCE ===\n")
+# ── SECTION 7: Simulation-size sensitivity check ──────────────────────────────
+# Compares VaR estimates at 200,000 and 500,000 iterations.
+# Because sim_pool_q's random-number layout changes with N, this is a
+# simulation-size sensitivity check, not a formal convergence proof.
+cat("\n=== SIMULATION-SIZE SENSITIVITY CHECK ===\n")
 
-set.seed(2026); Yp200 <- sim_pool_q(200000, lambda, 0, mu_ln, sigma_ln, D, n)
-set.seed(2026); Yp500 <- sim_pool_q(500000, lambda, 0, mu_ln, sigma_ln, D, n)
+set.seed(2026); Yp200 <- sim_pool_q(200000, lambda, 0, mu_ln, sigma_ln, D, n, cap_mult = Cap_mult)
+set.seed(2026); Yp500 <- sim_pool_q(500000, lambda, 0, mu_ln, sigma_ln, D, n, cap_mult = Cap_mult)
 
 v995_200  <- quantile(Yp200, 0.995)  / USD_rate
 v995_500  <- quantile(Yp500, 0.995)  / USD_rate
@@ -250,25 +334,29 @@ v9975_200 <- quantile(Yp200, 0.9975) / USD_rate
 v9975_500 <- quantile(Yp500, 0.9975) / USD_rate
 
 cat(sprintf("VaR(99.5%%)  200k=%.1fm  500k=%.1fm  rel_err=%.2f%%\n",
-    v995_200, v995_500, abs(v995_500-v995_200)/v995_500*100))
+    v995_200, v995_500, abs(v995_500 - v995_200) / v995_500 * 100))
 cat(sprintf("VaR(99.75%%) 200k=%.1fm  500k=%.1fm  rel_err=%.2f%%\n",
-    v9975_200, v9975_500, abs(v9975_500-v9975_200)/v9975_500*100))
+    v9975_200, v9975_500, abs(v9975_500 - v9975_200) / v9975_500 * 100))
 
 
-# ── SECTION 8: Diversification (equations 6-7) ───────────────────────────────
+# ── SECTION 8: Diversification (Equations 6-7) ───────────────────────────────
+# Theoretical CV formula (Equation 7) uses rho = pairwise loss correlation.
+# Monte Carlo sensitivity uses q = common-shock intensity (Section 4.7).
+# These are related constructions but are not interchangeable.
 cat("\n=== DIVERSIFICATION ===\n")
 CV_s <- sd(Y_single) / mean(Y_single)
 cat(sprintf("CV(Y_single) = %.4f\n", CV_s))
 for (n_t in c(4, 8, 12)) {
   cat(sprintf("  n=%2d, rho=0: CV_pool = %.4f (%.1f%% of single)\n",
-      n_t, CV_s/sqrt(n_t), CV_s/sqrt(n_t)/CV_s*100))
+      n_t, CV_s / sqrt(n_t), CV_s / sqrt(n_t) / CV_s * 100))
 }
 for (rho in c(0.20, 0.40)) {
-  cv_p <- CV_s * sqrt((1 + (n-1)*rho) / n)
+  cv_p <- CV_s * sqrt((1 + (n - 1) * rho) / n)
   cat(sprintf("  n=%d, rho=%.2f: CV_pool = %.4f (%.1f%% of single)\n",
-      n, rho, cv_p, cv_p/CV_s*100))
+      n, rho, cv_p, cv_p / CV_s * 100))
 }
 
 cat("\n=== SIMULATION COMPLETE ===\n")
+cat("Model: occurrence XL (v2); D=487.5m; cap=10D=4,875m per activation event\n")
 cat("All results reproducible: set.seed(2026), R >= 4.3\n")
 cat("Source: IRA Kenya Annual Insurance Industry Statistics 2023 and 2024\n")

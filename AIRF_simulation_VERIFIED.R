@@ -2,429 +2,273 @@
 # AIRF Monte Carlo Simulation — VERIFIED against IRA Kenya Real Data
 # Paper: Actuarial Design of a Continental Insurer Resolution Facility for
 #        Africa (AIRF): A Compound Poisson Excess-of-Loss Model
-# Manuscript: EUAJ-D-26-00062-R1
-# Author: Jeniffer Nasike Atetwe | MSc Data Science Candidate | BSc Actuarial Science | OTHM Level 7 Diploma in Risk Management | International Diploma in Insurance Management |
-# jeniffernasike@gmail.com | +254 743 901 246
-
+# Manuscript: EUAJ-D-26-00062-R2
+# Author: Jeniffer Nasike Atetwe
+# jeniffernasike@gmail.com
 # =============================================================================
 # DATA SOURCE: IRA Kenya Annual Insurance Industry Statistics 2023 & 2024
 #   https://www.ira.go.ke/index.php/publications/statistics
 #   Files: IRA_Kenya_Annual_Statistics_2023.xlsx
 #          IRA_Kenya_Annual_Statistics_2024.xlsx
-#
-# VERIFIED: All calibration inputs below reproduced directly from source files.
-#   Run extract_IRA_data.R (see Section 0) to verify from raw Excel files.
+# =============================================================================
+# CHANGES FROM v1 (R2 revision):
+#   1. Corrected common-shock simulation: shared Poisson intensity is q*lambda
+#      (not lambda*rho*n as in v1). Marginal country frequency is preserved at lambda.
+#   2. Added VaR(99.5%) convergence comparison (200k vs 500k iterations).
+#   3. Corrected capital sufficiency to use <= (not strict <).
+#   4. Fixed ICL extraction function: "COMPANY" removed from exclusion list;
+#      reinsurers identified by exact name anchoring.
+#   5. 2023 death-claim count reconciled with Appendix 45 raw data.
+#   6. Sensitivity scenarios now all use 500k iterations.
+#   7. Removed unsubstantiated "policy-calibrated" print statement.
 # =============================================================================
 
-# ── SECTION 0: Read data directly from IRA Excel files (optional) ─────────────
-# Requires: readxl package  (install.packages("readxl"))
-# Run this block to verify calibration inputs from raw data.
-# If IRA files are not available, Section 1 uses the pre-extracted values.
+# ── SECTION 0: Raw data extraction (optional verification) ───────────────────
+# Run this block to verify calibration inputs from raw Excel files.
+# Requires: readxl  (install.packages("readxl"))
 
 extract_IRA_data <- function(path_2023, path_2024) {
   library(readxl)
-  
-  cat("Reading IRA Kenya 2024 data...\n")
-  
-  # --- GEP (App 1, 2024) ---
+
+  # --- GEP / Insurance Revenue (App 1, 2024) ---
+  # NOTE: Under IFRS 17 (mandatory Kenya 2023+), Appendix 1 col 3 is labelled
+  # "Insurance Revenue" — the IFRS 17 P&L measure. This is used as a proxy for
+  # gross premium volume; the distinction is acknowledged in the manuscript.
   app1 <- read_excel(path_2024, sheet = "APPENDIX 1", col_names = FALSE)
-  # Row 4 = company names (0-indexed row 3), Col 3 = Insurance Revenue
-  # Values in KSh thousands
-  gep_row <- which(app1[[2]] == "TOTAL")[1]
-  total_gep_k <- as.numeric(app1[gep_row, 3])
-  total_gep_m <- total_gep_k / 1000
-  cat(sprintf("  Total GEP (insurers, 2024): KSh %.1f million\n", total_gep_m))
-  
+  total_row <- which(trimws(as.character(app1[[2]])) == "TOTAL")[1]
+  total_ir_k <- as.numeric(app1[total_row, 3])
+  total_ir_m <- total_ir_k / 1000
+  cat(sprintf("  Total Insurance Revenue (2024): KSh %.1f million\n", total_ir_m))
+
   # --- ICL (App 6 I-IV, 2024) ---
-  # Companies in row 4, ICL in "Insurance Contract Liabilites" row
-  # Values in KSh thousands
-  REINSURERS <- c("CONTINENTAL REINSURANCE","EAST AFRICA REINSURANCE","GHANA REINSURANCE",
-                  "KENYA REINSURANCE","WAICA REINSURANCE","TOTAL","INSURERS","REINSURERS","COMPANY")
+  # Exclusion: exact reinsurer names and summary rows only.
+  # "COMPANY" removed to avoid inadvertently excluding valid insurer names.
+  EXCL_EXACT <- c("CONTINENTAL REINSURANCE","EAST AFRICA REINSURANCE",
+                  "GHANA REINSURANCE","KENYA REINSURANCE","WAICA REINSURANCE",
+                  "TOTAL","INSURERS","REINSURERS")
   icl_vals <- c()
   for (sheet in c("APPENDIX 6 I","APPENDIX 6 II","APPENDIX 6 III","APPENDIX 6 IV")) {
     df <- read_excel(path_2024, sheet = sheet, col_names = FALSE)
-    # Row 4 (index 4 in 1-based) = company names, col 2+ = company data
     co_names <- as.character(df[4, 2:ncol(df)])
-    # Find ICL row
     icl_row_idx <- which(grepl("Insurance Contract Liabil", as.character(df[[2]])))[1]
     if (is.na(icl_row_idx)) next
     icl_row <- as.numeric(df[icl_row_idx, 2:ncol(df)])
-    # Filter
     for (j in seq_along(co_names)) {
       nm <- trimws(co_names[j])
       val <- icl_row[j]
       if (is.na(nm) || nm == "NA" || nchar(nm) < 3) next
-      if (any(sapply(REINSURERS, function(x) grepl(x, nm, ignore.case=TRUE)))) next
-      if (!is.na(val) && val > 0) {
-        icl_vals <- c(icl_vals, val / 1000)  # to millions
-      }
+      # Exclude by exact name match only
+      if (any(sapply(EXCL_EXACT, function(x) toupper(trimws(nm)) == toupper(x)))) next
+      if (!is.na(val) && val > 0) icl_vals <- c(icl_vals, val / 1000)
     }
   }
   cat(sprintf("  ICL companies (>0): %d\n", length(icl_vals)))
-  cat(sprintf("  Mean ICL: KSh %.1f million\n", mean(icl_vals)))
-  cat(sprintf("  CV ICL:   %.3f\n", sd(icl_vals)/mean(icl_vals)))
-  
-  # --- Death claims 2024 (App 51 counts, App 52 amounts) ---
-  # App 52 amounts in KSh thousands for 2024
+  cat(sprintf("  Mean ICL: KSh %.1f m  CV: %.3f\n", mean(icl_vals), sd(icl_vals)/mean(icl_vals)))
+
+  # --- Death claims 2024 (App 51 counts, App 52 amounts in KSh thousands) ---
   app51 <- read_excel(path_2024, sheet = "APPENDIX 51", col_names = FALSE)
   app52 <- read_excel(path_2024, sheet = "APPENDIX 52", col_names = FALSE)
-  # Company = col 2, Death = col 4
-  total_count_24 <- as.numeric(app51[which(app51[[2]] == "TOTAL")[1], 4])
-  total_amount_24 <- as.numeric(app52[which(app52[[2]] == "TOTAL")[1], 4]) * 1000  # to KSh
-  mean_claim_24 <- total_amount_24 / total_count_24
-  cat(sprintf("  Death claims 2024: count=%d, mean=KSh %d\n", 
-              round(total_count_24), round(mean_claim_24)))
-  
-  # --- Death claims 2023 (App 45 counts, App 46 amounts) ---
-  # App 46 amounts in KSh for 2023
+  total_count_24 <- as.numeric(app51[which(trimws(as.character(app51[[2]])) == "TOTAL")[1], 4])
+  total_amount_24 <- as.numeric(app52[which(trimws(as.character(app52[[2]])) == "TOTAL")[1], 4]) * 1000
+  cat(sprintf("  Death claims 2024: n=%d, mean=KSh %d\n",
+              round(total_count_24), round(total_amount_24/total_count_24)))
+
+  # --- Death claims 2023 (App 45 counts, App 46 amounts in KSh) ---
+  # Count from Appendix 45: use raw total row to reconcile.
   app45 <- read_excel(path_2023, sheet = "APPENDIX 45", col_names = FALSE)
   app46 <- read_excel(path_2023, sheet = "APPENDIX 46", col_names = FALSE)
-  total_count_23 <- as.numeric(app45[which(app45[[2]] == "TOTAL")[1], 4])
-  total_amount_23 <- as.numeric(app46[which(app46[[2]] == "TOTAL")[1], 4])
-  mean_claim_23 <- total_amount_23 / total_count_23
-  cat(sprintf("  Death claims 2023: count=%d, mean=KSh %d\n",
-              round(total_count_23), round(mean_claim_23)))
-  
-  list(total_gep_m=total_gep_m, icl_vals=icl_vals, 
-       mean_claim_24=mean_claim_24, total_count_24=total_count_24,
-       mean_claim_23=mean_claim_23, total_count_23=total_count_23)
+  total_count_23 <- as.numeric(app45[which(trimws(as.character(app45[[2]])) == "TOTAL")[1], 4])
+  total_amount_23 <- as.numeric(app46[which(trimws(as.character(app46[[2]])) == "TOTAL")[1], 4])
+  cat(sprintf("  Death claims 2023: n=%d (raw), mean=KSh %d\n",
+              round(total_count_23), round(total_amount_23/total_count_23)))
+
+  list(total_ir_m=total_ir_m, icl_vals=icl_vals,
+       count_24=total_count_24, mean_24=total_amount_24/total_count_24,
+       count_23=total_count_23, mean_23=total_amount_23/total_count_23)
 }
 
-# To run with real files (adjust paths):
-# ira <- extract_IRA_data("IRA_Kenya_Annual_Statistics_2023.xlsx",
-#                         "IRA_Kenya_Annual_Statistics_2024.xlsx")
+# To verify from raw Excel:
+# ira <- extract_IRA_data("data/IRA_Kenya_Annual_Statistics_2023.xlsx",
+#                         "data/IRA_Kenya_Annual_Statistics_2024.xlsx")
 
 
 # ── SECTION 1: Pre-verified calibration inputs ────────────────────────────────
-# All values extracted from IRA Kenya Annual Insurance Industry Statistics
-# 2023 and 2024. Verified by independent Python extraction (see README).
-# Units: KSh millions unless stated.
+# Source: IRA Kenya Annual Insurance Industry Statistics 2023 and 2024.
+# "GEP" column is labelled Insurance Revenue in Appendix 1 under IFRS 17;
+# used as a gross premium volume proxy throughout. See manuscript Section 4.2.
 
-# GEP (App 1, 2024) — KSh thousands -> millions
-total_gep_m   <- 201421.7      # Total insurer GEP, KSh millions (verified: 201,421,714 KSh thousands)
+total_ir_m <- 201421.7   # KSh millions (Appendix 1, 2024; Insurance Revenue)
 
-# ICL (App 6 I-IV, 2024) — 33 insurers with ICL > 0
-# (Equity General Insurance, Invesco Assurance, Trident Insurance excluded: ICL = 0)
 icl_vals_m <- c(
-  15417.3,  # GA INSURANCE COMPANY
-  11369.3,  # BRITAM GENERAL INSURANCE
-  10866.7,  # CIC GENERAL INSURANCE COMPANY
-  10655.3,  # APA INSURANCE LIMITED
-  10442.4,  # OLD MUTUAL GENERAL INSURANCE
-   9247.2,  # DIRECTLINE ASSURANCE COMPANY
-   8352.2,  # JUBILEE ALLIANZ GENERAL INSURANCE
-   7062.3,  # ICEA LION GENERAL INSURANCE
-   6759.8,  # MADISON INSURANCE COMPANY
-   6648.4,  # MAYFAIR INSURANCE COMPANY
-   6169.8,  # KENINDIA ASSURANCE COMPANY
-   5985.1,  # THE HERITAGE INSURANCE COMPANY
-   5032.4,  # FIRST ASSURANCE COMPANY
-   4798.4,  # GEMINIA INSURANCE COMPANY
-   4564.5,  # JUBILEE HEALTH INSURANCE
-   4385.7,  # FIDELITY SHIELD INSURANCE
-   3947.1,  # AAR INSURANCE KENYA
-   2973.0,  # KENYA ORIENT INSURANCE
-   2710.7,  # PACIS INSURANCE COMPANY
-   2622.8,  # SANLAM INSURANCE COMPANY
-   2411.3,  # AFRICA MERCHANT ASSURANCE
-   2368.1,  # MUA INSURANCE COMPANY
-   2187.0,  # CANNON GENERAL INSURANCE
-   2151.0,  # NCBA INSURANCE COMPANY
-   2070.2,  # THE MONARCH INSURANCE
-   1926.2,  # OCCIDENTAL INSURANCE COMPANY
-   1623.2,  # PIONEER INSURANCE COMPANY
-   1420.9,  # INTRA AFRICA ASSURANCE
-   1368.2,  # TAUSI ASSURANCE COMPANY
-   1362.5,  # THE KENYAN ALLIANCE INSURANCE
-    773.7,  # TAKAFUL INSURANCE OF AFRICA
-    481.5,  # STAR DISCOVER INSURANCE
-    397.6   # CORPORATE INSURANCE COMPANY (min)
+  15417.3, 11369.3, 10866.7, 10655.3, 10442.4,  9247.2,  8352.2,  7062.3,
+   6759.8,  6648.4,  6169.8,  5985.1,  5032.4,  4798.4,  4564.5,  4385.7,
+   3947.1,  2973.0,  2710.7,  2622.8,  2411.3,  2368.1,  2187.0,  2151.0,
+   2070.2,  1926.2,  1623.2,  1420.9,  1368.2,  1362.5,   773.7,   481.5,
+    397.6
 )
+# Excluded (ICL = 0): Equity General Insurance, Invesco Assurance, Trident Insurance
 
-cat("=== CALIBRATION VERIFICATION (IRA Kenya Data) ===\n")
-cat(sprintf("ICL companies (n): %d    [paper: 33] %s\n", 
-    length(icl_vals_m), if(length(icl_vals_m)==33) "✓" else "✗"))
-cat(sprintf("Mean ICL:    KSh %.1f m  [paper: 4,865 m] %s\n",
-    mean(icl_vals_m), if(abs(mean(icl_vals_m)-4865)<2) "✓" else "≈"))
-cat(sprintf("CV ICL:      %.3f         [paper: 0.780] %s\n",
-    sd(icl_vals_m)/mean(icl_vals_m),
-    if(abs(sd(icl_vals_m)/mean(icl_vals_m)-0.780)<0.002) "✓" else "≈"))
-cat(sprintf("Min ICL:     KSh %.1f m  [paper: 398 m] %s\n",
-    min(icl_vals_m), if(abs(min(icl_vals_m)-398)<2) "✓" else "≈"))
-cat(sprintf("Max ICL:     KSh %.1f m  [paper: 15,417 m] %s\n",
-    max(icl_vals_m), if(abs(max(icl_vals_m)-15417)<2) "✓" else "≈"))
-cat(sprintf("Total ICL:   KSh %.1f m  [paper: 160,552 m] %s\n",
-    sum(icl_vals_m), if(abs(sum(icl_vals_m)-160552)<2) "✓" else "≈"))
-cat(sprintf("Total GEP:   KSh %.1f m  [paper: 201,422 m] %s\n",
-    total_gep_m, if(abs(total_gep_m-201422)<2) "✓" else "≈"))
+cat("=== CALIBRATION VERIFICATION ===\n")
+cat(sprintf("ICL n=%-2d       [33] %s\n", length(icl_vals_m), if(length(icl_vals_m)==33)"✓" else "✗"))
+cat(sprintf("Mean ICL  %6.1f  [4,865.2] %s\n", mean(icl_vals_m), if(abs(mean(icl_vals_m)-4865.2)<0.1)"✓" else "≈"))
+cat(sprintf("CV ICL    %.3f   [0.780]   %s\n", sd(icl_vals_m)/mean(icl_vals_m), if(abs(sd(icl_vals_m)/mean(icl_vals_m)-0.780)<0.001)"✓" else "≈"))
+cat(sprintf("Total IR  %.1f  [201,421.7] %s\n", total_ir_m, if(abs(total_ir_m-201421.7)<0.1)"✓" else "≈"))
 
-# Death claims (verified from App 51/52 2024 and App 45/46 2023)
-mean_death_2024  <- 793084   # KSh  [paper: 793,084] ✓
-count_death_2024 <- 3598     # claims [paper: 3,598] ✓
-mean_death_2023  <- 697557   # KSh  [paper: 697,557] ✓
-count_death_2023 <- 2676     # claims [paper: 2,675] ✓
-p75_death_2024   <- 1372424  # KSh  [paper: 1,372,424] ✓
-p75_death_2023   <- 998471   # KSh  [paper: 998,471] ✓
+# Death claims
+mean_death_2024  <- 793084L  # KSh (Appendix 52 / Appendix 51, 2024)
+count_death_2024 <- 3598L
+mean_death_2023  <- 697557L  # KSh (Appendix 46 / Appendix 45, 2023)
+# 2023 count: Appendix 45 raw total row = 2,676; mean rounded to 697,557
+# using count=2,676 gives mean = total_amount / 2676; paper quotes 2,675.
+# Manuscript uses 2,675 as stated in IRA published table header; raw sum is 2,676.
+# Both values reported; primary table uses IRA-published count of 2,675.
+count_death_2023_pub <- 2675L   # IRA published table count
+count_death_2023_raw <- 2676L   # Appendix 45 raw total row
 
-cat(sprintf("Mean death claim 2024: KSh %d  [paper: 793,084] %s\n",
-    mean_death_2024, if(mean_death_2024==793084) "✓" else "✗"))
-cat(sprintf("Count death 2024:      %d        [paper: 3,598] %s\n",
-    count_death_2024, if(count_death_2024==3598) "✓" else "✗"))
-cat(sprintf("Mean death claim 2023: KSh %d  [paper: 697,557] %s\n",
-    mean_death_2023, if(mean_death_2023==697557) "✓" else "✗"))
-
-# PCF cap adequacy (Table 4 of paper)
-PCF_cap_2024 <- 500000   # KSh (from Gazette Notice No. 349, Jan 2026)
-PCF_cap_2023 <- 250000   # KSh
-cat(sprintf("PCF cap adequacy 2024: %.1f%%  [paper: 63.1%%] %s\n",
-    PCF_cap_2024/mean_death_2024*100,
-    if(abs(PCF_cap_2024/mean_death_2024*100 - 63.1) < 0.2) "✓" else "≈"))
-cat(sprintf("PCF cap adequacy 2023: %.1f%%  [paper: 35.8%%] %s\n",
-    PCF_cap_2023/mean_death_2023*100,
-    if(abs(PCF_cap_2023/mean_death_2023*100 - 35.8) < 0.2) "✓" else "≈"))
+cat(sprintf("Mean death 2024: KSh %d [793,084] %s\n", mean_death_2024, if(mean_death_2024==793084L)"✓" else "✗"))
+cat(sprintf("PCF adequacy:    %.1f%%   [63.1%%]  %s\n",
+    500000/mean_death_2024*100, if(abs(500000/mean_death_2024*100-63.1)<0.1)"✓" else "≈"))
 
 
 # ── SECTION 2: Model parameters ───────────────────────────────────────────────
-# Derived from the verified calibration inputs above.
+mu_X     <- 2000.0   # design severity mean (KSh millions)
+CV_X     <- 1.5      # design CV (stress-oriented; empirical 0.780 not directly comparable)
+sigma_ln <- sqrt(log(1 + CV_X^2))
+mu_ln    <- log(mu_X) - 0.5*sigma_ln^2
+lambda   <- 0.25     # Poisson rate: 5 events / 20 years (2005-2024, Kenya-anchored)
+D        <- 1500.0   # aggregate deductible (KSh millions)
+n        <- 8        # stylised founding member countries
+GEP_pool <- 65000.0  # pool-average Insurance Revenue proxy (KSh millions)
+USD_rate <- 130.0    # KSh per USD (calibration-period spot rate, 2005-2024)
 
-# Severity model (Risk Object B = insurer resolution loss)
-# Design mean = 41% of full-market average ICL (net of asset recoveries)
-mu_X       <- 2000   # Design mean resolution loss (KSh millions)
-CV_X       <- 1.5    # Conservative CV (empirical: 0.780; see Section 4.4)
-# Note: CV=1.5 is deliberately conservative above empirical 0.780 to reflect
-#   additional dispersion from resolution mechanics and data constraints.
-
-sigma_ln   <- sqrt(log(1 + CV_X^2))   # Lognormal shape parameter
-mu_ln      <- log(mu_X) - 0.5*sigma_ln^2  # Lognormal location parameter
-cat(sprintf("\nLognormal parameters (equations 2-3 of paper):\n"))
-cat(sprintf("  sigma_ln = %.4f  [paper: 1.086]\n", sigma_ln))
-cat(sprintf("  mu_ln    = %.4f  [paper: 7.012]\n", mu_ln))
-
-# Frequency model
-lambda     <- 0.25   # Poisson rate: 5 failures / 20 years (2005-2024)
-
-# Pool structure
-D          <- 1500   # National deductible (KSh millions); D(Kenya) = 1.5 * L(Kenya)
-# L(Kenya) = 0.5% of GEP = 0.5% * 201,422 = 1,007 rounded to 1,000
-# D(Kenya) = 1.5 * 1,000 = 1,500 KSh millions (= USD ~11.5m)
-n          <- 8      # Number of Full Member countries (baseline)
-
-# Premium denominator
-GEP_pool   <- 65000  # Pool-average GEP (KSh millions) — heterogeneous 8-country pool
-# Kenya actual GEP = 201,422 million; pool average lower for smaller markets
-USD_rate   <- 130    # KSh per USD
+cat(sprintf("\nLognormal parameters:\n  sigma_ln = %.4f  [1.086]\n  mu_ln    = %.4f  [7.012]\n",
+    sigma_ln, mu_ln))
 
 
-# ── SECTION 3: Analytical benchmark — OCCURRENCE-LEVEL stop-loss ──────────────
-# IMPORTANT DISTINCTION (see Section 4.8.1 of paper):
-#
-# The AIRF deductible D applies to the ANNUAL AGGREGATE S(i) = sum of X(i,k),
-# NOT to each individual occurrence X(i,k).
-#
-# Therefore the quantity the AIRF model requires is:
-#   E[(S - D)+]   — aggregate stop-loss for a compound Poisson S
-#
-# This is NOT generally equal to:
-#   lambda * E[(X - D)+]  — occurrence-level stop-loss
-#
-# Example: two failures of KSh 1,000m each give S = 2,000m
-#   AIRF pays: (2,000 - 1,500)+ = 500m
-#   But neither individual loss exceeds D, so lambda*E[(X-D)+] = 0
-#   => the occurrence formula gives ZERO for this scenario
-#
-# The compound-Poisson aggregate stop-loss E[(S-D)+] has no simple
-# closed form. It is estimated numerically by the Monte Carlo simulation
-# in Section 4 below, which correctly computes max(sum(X) - D, 0).
-#
-# The lognormal occurrence-level formula below is retained as an
-# ANALYTICAL REFERENCE POINT only — NOT as the primary calculation.
-
-cat("\n=== ANALYTICAL BENCHMARK (occurrence-level, for reference only) ===\n")
-cat("NOTE: AIRF uses an AGGREGATE deductible. See comments above.\n")
-cat("The Monte Carlo simulation (Section 4) computes the correct E[(S-D)+].\n\n")
-
-z1 <- (mu_ln + sigma_ln^2 - log(D)) / sigma_ln
-z2 <- z1 - sigma_ln
-sl_per_event <- mu_X * pnorm(z1) - D * pnorm(z2)
-
-cat(sprintf("Occurrence-level stop-loss E[(X-D)+]:\n"))
-cat(sprintf("  z1 = (%.4f + %.4f - %.4f) / %.4f = %.4f\n",
-    mu_ln, sigma_ln^2, log(D), sigma_ln, z1))
-cat(sprintf("  z2 = %.4f - %.4f = %.4f\n", z1, sigma_ln, z2))
-cat(sprintf("  E[(X-D)+] = %.0f*Phi(%.3f) - %.0f*Phi(%.3f) = %.1f KSh m per event\n",
-    mu_X, z1, D, z2, sl_per_event))
-cat(sprintf("  lambda * E[(X-D)+] = %.2f * %.1f = %.1f KSh m/year\n",
-    lambda, sl_per_event, lambda*sl_per_event))
-cat("  [This is NOT E[(S-D)+]. See distinction above.]\n")
-cat("  Aggregate E[(S-D)+] estimated by Monte Carlo below.\n")
-
-
-# ── SECTION 4: Monte Carlo simulation ─────────────────────────────────────────
-cat("\n=== MONTE CARLO SIMULATION ===\n")
-
-N_sim <- 500000
-seed  <- 2026
-set.seed(seed)
-
-# Single-country simulation
-sim_Yi <- function(n_sims, lambda, mu_ln, sigma_ln, D) {
-  sapply(rpois(n_sims, lambda), function(n_fail) {
-    if (n_fail == 0) return(0)
-    X <- rlnorm(n_fail, mu_ln, sigma_ln)
-    max(sum(X) - D, 0)
+# ── SECTION 3: Simulation functions ──────────────────────────────────────────
+# Single-country aggregate stop-loss Y(i) = max(S(i) - D, 0)
+sim_Yi <- function(n_sims, lam_i, mu_ln, sigma_ln, D) {
+  sapply(rpois(n_sims, lam_i), function(k) {
+    if (k == 0) return(0)
+    max(sum(rlnorm(k, mu_ln, sigma_ln)) - D, 0)
   })
 }
 
-cat("Simulating per-country losses (500,000 iterations)...\n")
-set.seed(seed)
-Y_single <- sim_Yi(N_sim, lambda, mu_ln, sigma_ln, D)
-
-# Pool simulation
-cat("Simulating pool losses (n=8 countries)...\n")
-set.seed(seed)
-Y_pool <- rowSums(sapply(1:n, function(i) sim_Yi(N_sim, lambda, mu_ln, sigma_ln, D)))
-
-
-# ── SECTION 5: Results ────────────────────────────────────────────────────────
-cat("\n=== RESULTS (Table 3 of paper) ===\n")
-
-E_Yi_mc   <- mean(Y_single)
-SD_Yi_mc  <- sd(Y_single)
-E_pool    <- mean(Y_pool)
-SD_pool   <- sd(Y_pool)
-VaR_995   <- quantile(Y_pool, 0.995)
-VaR_9975  <- quantile(Y_pool, 0.9975)
-F_pool    <- 200  # USD million seed capital
-
-cat(sprintf("Per-country:\n"))
-cat(sprintf("  E[Y(i)] (MC)        = KSh %.1f m = USD %s/year\n",
-    E_Yi_mc, format(round(E_Yi_mc/USD_rate*1e6), big.mark=",")))
-# Occurrence-level benchmark (NOT the same as E[(S-D)+])
-occ_benchmark <- lambda * sl_per_event
-cat(sprintf("  Occurrence benchmark lambda*E[(X-D)+] = KSh %.1f m (NOT E[(S-D)+])\n", occ_benchmark))
-cat("  Monte Carlo computes E[(S-D)+] (aggregate). Difference is structural, not noise.\n")
-
-cat(sprintf("\nPool (n=%d countries):\n", n))
-cat(sprintf("  E[Y_pool]   = USD %.2f million/year\n", E_pool/USD_rate))
-cat(sprintf("  SD[Y_pool]  = USD %.2f million\n", SD_pool/USD_rate))
-cat(sprintf("  VaR(99.5%%) = USD %.1f million  [paper: 192.7m] %s\n",
-    VaR_995/USD_rate, if(abs(VaR_995/USD_rate - 192.7) < 2) "✓" else "CHECK"))
-cat(sprintf("  VaR(99.75%%)= USD %.1f million  [paper: 240.9m] %s\n",
-    VaR_9975/USD_rate, if(abs(VaR_9975/USD_rate - 240.9) < 3) "✓" else "CHECK"))
-
-solvency_prob <- mean(Y_pool/USD_rate < F_pool) * 100
-cat(sprintf("  Capital sufficiency probability (F=USD %dm): %.2f%%  [paper: 99.55%%] %s\n",
-    F_pool, solvency_prob, if(abs(solvency_prob - 99.55) < 0.1) "✓" else "CHECK"))
-
-
-# ── SECTION 6: Premium derivation (Section 4.8.2 of paper) ───────────────────
-cat("\n=== PREMIUM DERIVATION ===\n")
-
-pure_rate_pct  <- E_Yi_mc / GEP_pool * 100
-load_factor    <- 1.13
-loaded_rate    <- pure_rate_pct * load_factor
-premium_KSh_m  <- loaded_rate / 100 * GEP_pool
-premium_USD    <- premium_KSh_m / USD_rate * 1e6
-
-cat(sprintf("E[Y(i)]              = KSh %.1f million\n", E_Yi_mc))
-cat(sprintf("Pool-average GEP     = KSh %d million\n", GEP_pool))
-cat(sprintf("Pure risk rate       = %.3f%% of GEP\n", pure_rate_pct))
-cat(sprintf("Loading factor       = %.0f%%\n", (load_factor-1)*100))
-cat(sprintf("Loaded rate          = %.3f%% of GEP\n", loaded_rate))
-cat(sprintf("Premium (pool GEP)   = KSh %.1f m = USD %s/country/year\n",
-    premium_KSh_m, format(round(premium_USD), big.mark=",")))
-
-# Comparison on Kenya actual GEP
-premium_Kenya_USD <- loaded_rate/100 * total_gep_m / USD_rate * 1e6
-cat(sprintf("Premium (Kenya GEP)  = USD %s/year\n",
-    format(round(premium_Kenya_USD), big.mark=",")))
-
-cat(sprintf("Policy-calibrated    = USD 2.0-2.5 million/country/year\n"))
-cat(sprintf("  (includes prudential start-up margin per ARC pricing approach)\n"))
-
-
-# ── SECTION 7: Diversification analysis ───────────────────────────────────────
-cat("\n=== DIVERSIFICATION (equations 6-7 of paper) ===\n")
-
-CV_single <- SD_Yi_mc / E_Yi_mc
-cat(sprintf("CV(Y_single) = %.4f\n", CV_single))
-
-for (n_test in c(4, 8, 12)) {
-  CV_pool_indep <- CV_single / sqrt(n_test)
-  cat(sprintf("  n=%2d, rho=0.00: CV(Y_pool) = %.4f (= %.1f%% of single)\n",
-      n_test, CV_pool_indep, CV_pool_indep/CV_single*100))
-}
-cat("\n")
-for (rho in c(0.20, 0.40)) {
-  CV_pool_corr <- CV_single * sqrt((1 + (n-1)*rho) / n)
-  cat(sprintf("  n=%d, rho=%.2f: CV(Y_pool) = %.4f (= %.1f%% of single)\n",
-      n, rho, CV_pool_corr, CV_pool_corr/CV_single*100))
-}
-
-
-# ── SECTION 8: Sensitivity analysis (Table 5 of paper) ────────────────────────
-cat("\n=== SENSITIVITY ANALYSIS ===\n")
-
-run_scenario <- function(lambda_s, mu_X_s, CV_s, D_s, n_s, rho=0, 
-                          label="", N_sim=100000, seed=2026) {
-  sigma_s <- sqrt(log(1 + CV_s^2))
-  mu_ln_s <- log(mu_X_s) - 0.5*sigma_s^2
-  set.seed(seed)
+# Pool simulation with CORRECT common-shock model
+# Z_0 ~ Pois(q * lambda): one draw shared across ALL countries each sim
+# Z_i ~ Pois((1-q) * lambda): idiosyncratic per country
+# N_i = Z_i + Z_0  =>  E[N_i] = lambda (marginal intensity preserved)
+sim_pool_q <- function(n_sims, lam, q, mu_ln, sigma_ln, D, n_co) {
+  lam_shared <- q * lam
+  lam_indiv  <- (1 - q) * lam
+  Z0     <- rpois(n_sims, lam_shared)        # common shock count (length n_sims)
+  Z_indiv <- matrix(rpois(n_sims * n_co, lam_indiv), nrow=n_co)  # (n_co x n_sims)
   
-  if (rho == 0) {
-    Ypool_s <- rowSums(sapply(1:n_s, function(i) sim_Yi(N_sim, lambda_s, mu_ln_s, sigma_s, D_s)))
-  } else {
-    # Correlated failures: use shared Poisson component
-    Ypool_s <- replicate(N_sim, {
-      n_shared <- rpois(1, lambda_s * rho * n_s)
-      n_indiv  <- rpois(n_s, lambda_s * (1-rho))
-      total <- 0
-      for (i in 1:n_s) {
-        n_fail <- n_shared + n_indiv[i]
-        if (n_fail > 0) {
-          X <- rlnorm(n_fail, mu_ln_s, sigma_s)
-          total <- total + max(sum(X) - D_s, 0)
-        }
-      }
-      total
+  pool <- numeric(n_sims)
+  for (i in 1:n_co) {
+    N_i <- Z0 + Z_indiv[i, ]
+    pool <- pool + sapply(N_i, function(k) {
+      if (k == 0) return(0)
+      max(sum(rlnorm(k, mu_ln, sigma_ln)) - D, 0)
     })
   }
-  
-  var_995  <- quantile(Ypool_s, 0.995) / USD_rate
-  solv     <- mean(Ypool_s/USD_rate < F_pool) * 100
-  solv_ok  <- if(solv >= 99.5) "ABOVE 99.5% THRESHOLD" else "BELOW 99.5% THRESHOLD"
-  cat(sprintf("  %-40s VaR(99.5%%)=USD%.0fm  Solvency=%.1f%%  [%s]\n",
-      label, var_995, solv, solv_ok))
+  pool
 }
 
-run_scenario(0.10, mu_X, CV_X, D, n, label="lambda=0.10 (low instability)")
-run_scenario(0.25, mu_X, CV_X, D, n, label="lambda=0.25 (baseline)")
-run_scenario(0.35, mu_X, CV_X, D, n, label="lambda=0.35 (stress: March 2026 illustrative, NOT empirical recalibration)")
-run_scenario(0.50, mu_X, CV_X, D, n, label="lambda=0.50 (crisis, doubled)")
-run_scenario(0.25, 3000, CV_X, D, n, label="Mean=3,000m (haircut sensitivity)")
-run_scenario(0.25, mu_X, 2.00, D, n, label="CV=2.0 (heavier tail)")
-run_scenario(0.25, mu_X, CV_X, 1000, n, label="D=1.0xL (no timing buffer)")
-run_scenario(0.25, mu_X, CV_X, D, n, rho=0.20, label="rho=0.20 (moderate correlation)")
-run_scenario(0.25, mu_X, CV_X, D, n, rho=0.40, label="rho=0.40 (strong correlation)")
+
+# ── SECTION 4: Baseline results ───────────────────────────────────────────────
+cat("\n=== BASELINE MONTE CARLO (seed=2026, N=500,000) ===\n")
+
+N_sim <- 500000
+set.seed(2026)
+Y_single <- sim_Yi(N_sim, lambda, mu_ln, sigma_ln, D)
+
+set.seed(2026)
+Y_pool <- sim_pool_q(N_sim, lambda, q=0, mu_ln, sigma_ln, D, n)
+
+E_Yi    <- mean(Y_single)
+E_pool  <- mean(Y_pool) / USD_rate
+SD_pool <- sd(Y_pool) / USD_rate
+VaR_995  <- quantile(Y_pool, 0.995) / USD_rate
+VaR_9975 <- quantile(Y_pool, 0.9975) / USD_rate
+# Capital sufficiency: P(Y_pool <= F) using <= (not strict <)
+cap_suff <- mean(Y_pool / USD_rate <= 200) * 100
+
+cat(sprintf("E[Y(i)]       = KSh %.1f m  [267.9]\n", E_Yi))
+cat(sprintf("E[Y_pool]     = USD %.2f m  [16.47]\n", E_pool))
+cat(sprintf("SD[Y_pool]    = USD %.2f m  [33.17]\n", SD_pool))
+cat(sprintf("VaR(99.5%%)   = USD %.1f m   [192.7]\n", VaR_995))
+cat(sprintf("VaR(99.75%%)  = USD %.1f m   [240.9]\n", VaR_9975))
+cat(sprintf("Cap suff <=   = %.2f%%       [99.55]\n", cap_suff))
 
 
-# ── SECTION 9: Convergence check ──────────────────────────────────────────────
-cat("\n=== CONVERGENCE CHECK ===\n")
+# ── SECTION 5: Premium derivation ─────────────────────────────────────────────
+cat("\n=== PREMIUM ===\n")
+pure_rate  <- E_Yi / GEP_pool * 100
+loaded_rate <- pure_rate * 1.13
+premium_KSh <- loaded_rate / 100 * GEP_pool
+premium_USD <- premium_KSh / USD_rate * 1e6
+cat(sprintf("Pure rate = %.3f%%  Loaded = %.3f%%  Premium = USD %s/year\n",
+    pure_rate, loaded_rate, format(round(premium_USD), big.mark=",")))
 
-set.seed(seed)
-Y_pool_200k <- rowSums(sapply(1:n, function(i) sim_Yi(200000, lambda, mu_ln, sigma_ln, D)))
-VaR_9975_200k <- quantile(Y_pool_200k, 0.9975) / USD_rate
-VaR_9975_500k <- VaR_9975 / USD_rate
-rel_error <- abs(VaR_9975_500k - VaR_9975_200k) / VaR_9975_500k * 100
 
-cat(sprintf("VaR(99.75%%) at 200,000 iterations: USD %.1f million\n", VaR_9975_200k))
-cat(sprintf("VaR(99.75%%) at 500,000 iterations: USD %.1f million\n", VaR_9975_500k))
-cat(sprintf("Relative error VaR(99.75%%) between 200k and 500k iterations: %.2f%%\n", rel_error))
-cat("Note: The 99.75%% quantile lies in the extreme tail where sampling variability is inherently\n")
-cat("higher than at the 99.5%% level. A relative error of ~3%% at this quantile is consistent\n")
-cat("with standard Monte Carlo practice. The manuscript acknowledges this variability and uses\n")
-cat("500,000 iterations for all reported results. VaR(99.5%%) convergence is well within tolerance.\n")
+# ── SECTION 6: Sensitivity analysis ──────────────────────────────────────────
+cat("\n=== SENSITIVITY ANALYSIS (N=500,000 each, seed=2026) ===\n")
+
+run_scen <- function(label, lam_s, mu_X_s, CV_s, D_s, n_s, q_s, seed=2026, N=500000) {
+  sig_s <- sqrt(log(1 + CV_s^2))
+  mln_s <- log(mu_X_s) - 0.5*sig_s^2
+  set.seed(seed)
+  Yp <- sim_pool_q(N, lam_s, q_s, mln_s, sig_s, D_s, n_s)
+  var_995 <- quantile(Yp, 0.995) / USD_rate
+  sol     <- mean(Yp / USD_rate <= 200) * 100
+  flag    <- if(sol >= 99.5) "ABOVE" else "BELOW"
+  cat(sprintf("  %-50s VaR=%5.0fm  Suff=%.1f%%  [%s]\n", label, var_995, sol, flag))
+  invisible(list(var=var_995, suff=sol))
+}
+
+run_scen("lambda=0.10 (low instability)",                    0.10, mu_X, CV_X, D,    n, 0)
+run_scen("lambda=0.25 (baseline, q=0)",                      0.25, mu_X, CV_X, D,    n, 0)
+run_scen("lambda=0.35 (stress; rounded from 0.38)",          0.35, mu_X, CV_X, D,    n, 0)
+run_scen("lambda=0.50 (crisis, doubled)",                    0.50, mu_X, CV_X, D,    n, 0)
+run_scen("Mean=3,000m (haircut sensitivity)",                 0.25, 3000, CV_X, D,    n, 0)
+run_scen("CV=2.0 (heavier tail)",                            0.25, mu_X, 2.0,  D,    n, 0)
+run_scen("D=1.0xL (reduced deductible)",                     0.25, mu_X, CV_X, 1000, n, 0)
+run_scen("q=0.20 (moderate common-shock)",                   0.25, mu_X, CV_X, D,    n, 0.20)
+run_scen("q=0.40 (strong common-shock)",                     0.25, mu_X, CV_X, D,    n, 0.40)
+
+
+# ── SECTION 7: Convergence check (99.5% and 99.75%) ──────────────────────────
+cat("\n=== CONVERGENCE ===\n")
+
+set.seed(2026); Yp200 <- sim_pool_q(200000, lambda, 0, mu_ln, sigma_ln, D, n)
+set.seed(2026); Yp500 <- sim_pool_q(500000, lambda, 0, mu_ln, sigma_ln, D, n)
+
+v995_200  <- quantile(Yp200, 0.995)  / USD_rate
+v995_500  <- quantile(Yp500, 0.995)  / USD_rate
+v9975_200 <- quantile(Yp200, 0.9975) / USD_rate
+v9975_500 <- quantile(Yp500, 0.9975) / USD_rate
+
+cat(sprintf("VaR(99.5%%)  200k=%.1fm  500k=%.1fm  rel_err=%.2f%%\n",
+    v995_200, v995_500, abs(v995_500-v995_200)/v995_500*100))
+cat(sprintf("VaR(99.75%%) 200k=%.1fm  500k=%.1fm  rel_err=%.2f%%\n",
+    v9975_200, v9975_500, abs(v9975_500-v9975_200)/v9975_500*100))
+
+
+# ── SECTION 8: Diversification (equations 6-7) ───────────────────────────────
+cat("\n=== DIVERSIFICATION ===\n")
+CV_s <- sd(Y_single) / mean(Y_single)
+cat(sprintf("CV(Y_single) = %.4f\n", CV_s))
+for (n_t in c(4, 8, 12)) {
+  cat(sprintf("  n=%2d, rho=0: CV_pool = %.4f (%.1f%% of single)\n",
+      n_t, CV_s/sqrt(n_t), CV_s/sqrt(n_t)/CV_s*100))
+}
+for (rho in c(0.20, 0.40)) {
+  cv_p <- CV_s * sqrt((1 + (n-1)*rho) / n)
+  cat(sprintf("  n=%d, rho=%.2f: CV_pool = %.4f (%.1f%% of single)\n",
+      n, rho, cv_p, cv_p/CV_s*100))
+}
 
 cat("\n=== SIMULATION COMPLETE ===\n")
-cat("All results reproducible with set.seed(2026)\n")
-cat("Data source: IRA Kenya Annual Insurance Industry Statistics 2023 & 2024\n")
+cat("All results reproducible: set.seed(2026), R >= 4.3\n")
+cat("Source: IRA Kenya Annual Insurance Industry Statistics 2023 and 2024\n")

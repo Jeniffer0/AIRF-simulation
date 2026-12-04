@@ -175,7 +175,10 @@ mu_ln    <- log(mu_X) - 0.5*sigma_ln^2
 # Frequency: N_i ~ Poisson(lambda)
 # N_i = number of activation events (insurer statutory management episodes) in
 # country i during one simulated year. Each episode is an independent Poisson draw.
-lambda   <- 0.25     # Poisson rate: 5 events / 20 years (2005-2024, Kenya-anchored)
+lambda   <- 0.30     # Poisson rate: 6 events / 20 years (2005-2024, Kenya-anchored)
+                   # Six confirmed insurer-failure episodes: five pre-2024 events
+                   # (see Table 4b) plus Invesco Assurance (statutory management 2024).
+                   # 6 / 20 = 0.30 per year. See manuscript Section 4.3 and Table 4b.
 
 # Deductible and cap (occurrence XL structure; Appendix A.6):
 # D     = per-activation-event deductible = 1.5 * L_pool
@@ -308,15 +311,15 @@ run_scen <- function(label, lam_s, mu_X_s, CV_s, D_s, n_s, q_s,
   invisible(list(var = var_995, suff = sol))
 }
 
-run_scen("lambda=0.10 (low instability)",                       0.10, mu_X, CV_X, D,       n, 0)
-run_scen("lambda=0.25 (baseline, q=0)",                         0.25, mu_X, CV_X, D,       n, 0)
-run_scen("lambda=0.35 (stress; rounded from 0.38)",             0.35, mu_X, CV_X, D,       n, 0)
-run_scen("lambda=0.50 (crisis, doubled)",                       0.50, mu_X, CV_X, D,       n, 0)
-run_scen("Mean=3,000m (haircut sensitivity)",                    0.25, 3000, CV_X, D,       n, 0)
-run_scen("CV=2.0 (heavier tail)",                               0.25, mu_X, 2.0,  D,       n, 0)
-run_scen("D=1.0xL (reduced deductible; D=L_pool=325m)",         0.25, mu_X, CV_X, L_pool,  n, 0)
-run_scen("q=0.20 (moderate common-shock)",                      0.25, mu_X, CV_X, D,       n, 0.20)
-run_scen("q=0.40 (strong common-shock)",                        0.25, mu_X, CV_X, D,       n, 0.40)
+run_scen("lambda=0.10 (low instability)",                       0.10,   mu_X, CV_X, D,       n, 0)
+run_scen("lambda=0.30 (baseline, q=0)",                         lambda, mu_X, CV_X, D,       n, 0)
+run_scen("lambda=0.35 (stress; rounded from 0.38)",             0.35,   mu_X, CV_X, D,       n, 0)
+run_scen("lambda=0.50 (crisis, doubled)",                       0.50,   mu_X, CV_X, D,       n, 0)
+run_scen("Mean=3,000m (haircut sensitivity)",                    lambda, 3000, CV_X, D,       n, 0)
+run_scen("CV=2.0 (heavier tail)",                               lambda, mu_X, 2.0,  D,       n, 0)
+run_scen("D=1.0xL (reduced deductible; D=L_pool=325m)",         lambda, mu_X, CV_X, L_pool,  n, 0)
+run_scen("q=0.20 (moderate common-shock)",                      lambda, mu_X, CV_X, D,       n, 0.20)
+run_scen("q=0.40 (strong common-shock)",                        lambda, mu_X, CV_X, D,       n, 0.40)
 
 
 # ── SECTION 7: Simulation-size sensitivity check ──────────────────────────────

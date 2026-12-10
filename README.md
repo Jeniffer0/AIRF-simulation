@@ -4,10 +4,10 @@
 ### A Compound Poisson Excess-of-Loss Model
 
 **Author:** Jeniffer Nasike Atetwe  
-**Manuscript:** EUAJ-D-26-00062-R1 | *European Actuarial Journal*  
+**Manuscript:** EUAJ-D-26-00062-R2 | *European Actuarial Journal*  
 **Contact:** jeniffernasike@gmail.com
 
-[![AIRF Simulation](https://github.com/jeniffernasike/AIRF-simulation/actions/workflows/simulate.yml/badge.svg)](https://github.com/jeniffernasike/AIRF-simulation/actions/workflows/simulate.yml)
+[![AIRF Simulation](https://github.com/Jeniffer0/AIRF-simulation/actions/workflows/simulate.yml/badge.svg)](https://github.com/Jeniffer0/AIRF-simulation/actions/workflows/simulate.yml)
 
 ---
 
@@ -95,5 +95,5 @@ Check the **Actions** tab to see the results.
 ```
 Atetwe, J.N. (2026). Actuarial Design of a Continental Insurer Resolution
 Facility for Africa (AIRF): A Compound Poisson Excess-of-Loss Model.
-European Actuarial Journal. Manuscript EUAJ-D-26-00062-R1.
+European Actuarial Journal. Manuscript EUAJ-D-26-00062-R2.
 ```

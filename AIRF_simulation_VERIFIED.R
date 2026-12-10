@@ -1,5 +1,5 @@
 # =============================================================================
-# AIRF Monte Carlo Simulation — OCCURRENCE EXCESS-OF-LOSS MODEL (v2)
+# AIRF Monte Carlo Simulation - OCCURRENCE EXCESS-OF-LOSS MODEL (v2)
 # Paper: Actuarial Design of a Continental Insurer Resolution Facility for
 #        Africa (AIRF): A Compound Poisson Excess-of-Loss Model
 # Manuscript: EUAJ-D-26-00062-R2
@@ -12,7 +12,7 @@
 #          IRA_Kenya_Annual_Statistics_2024.xlsx
 # =============================================================================
 #
-# CHANGES FROM v1 (R2 revision — AIRF_simulation_VERIFIED.R):
+# CHANGES FROM v1 (R2 revision - AIRF_simulation_VERIFIED.R):
 #   1. Corrected common-shock simulation: shared Poisson intensity is q*lambda
 #      (not lambda*rho*n as in v1). Marginal country frequency is preserved at lambda.
 #   2. Added VaR(99.5%) convergence comparison (200k vs 500k iterations).
@@ -23,7 +23,7 @@
 #   6. Sensitivity scenarios now all use 500k iterations.
 #   7. Removed unsubstantiated "policy-calibrated" print statement.
 #
-# CHANGES IN v2 (Option A — occurrence XL, deductible consistency, coverage cap):
+# CHANGES IN v2 (Option A - occurrence XL, deductible consistency, coverage cap):
 #   8.  Contractual structure corrected to occurrence excess-of-loss.
 #       Each Poisson event N_i represents the statutory management episode of
 #       one insurer in country i (one "activation event" per Appendix A.6).
@@ -32,7 +32,7 @@
 #         Y_ij = min( max(X_ij - D, 0),  10*D )
 #         Y_i  = sum_j Y_ij   (annual aggregate recovery for member i)
 #       Previously the model applied max(S_i - D, 0) to the annual aggregate
-#       S_i = sum_j X_ij — an aggregate stop-loss structure inconsistent with
+#       S_i = sum_j X_ij - an aggregate stop-loss structure inconsistent with
 #       Appendix A.6's per-activation-event cap.
 #   9.  Deductible corrected from KSh 1,500m (Kenya-specific) to KSh 487.5m,
 #       consistent with the stylised pool-average GEP of KSh 65,000m:
@@ -65,7 +65,7 @@ extract_IRA_data <- function(path_2023, path_2024) {
 
   # --- GEP / Insurance Revenue (App 1, 2024) ---
   # NOTE: Under IFRS 17 (mandatory Kenya 2023+), Appendix 1 col 3 is labelled
-  # "Insurance Revenue" — the IFRS 17 P&L measure. This is used as a proxy for
+  # "Insurance Revenue" - the IFRS 17 P&L measure. This is used as a proxy for
   # gross premium volume; the distinction is acknowledged in the manuscript.
   app1 <- read_excel(path_2024, sheet = "APPENDIX 1", col_names = FALSE)
   total_row <- which(trimws(as.character(app1[[2]])) == "TOTAL")[1]
@@ -269,12 +269,12 @@ VaR_995  <- quantile(Y_pool, 0.995) / USD_rate
 VaR_9975 <- quantile(Y_pool, 0.9975) / USD_rate
 cap_suff <- mean(Y_pool / USD_rate <= 200) * 100
 
-cat(sprintf("E[Y(i)]       = KSh %.1f m  [v2: TBD after official R run]\n", E_Yi))
-cat(sprintf("E[Y_pool]     = USD %.2f m  [v2: TBD]\n", E_pool))
-cat(sprintf("SD[Y_pool]    = USD %.2f m  [v2: TBD]\n", SD_pool))
-cat(sprintf("VaR(99.5%%)   = USD %.1f m   [v2: TBD]\n", VaR_995))
-cat(sprintf("VaR(99.75%%)  = USD %.1f m   [v2: TBD]\n", VaR_9975))
-cat(sprintf("Cap suff <=   = %.2f%%       [v2: TBD]\n", cap_suff))
+cat(sprintf("E[Y(i)]       = KSh %.1f m\n", E_Yi))
+cat(sprintf("E[Y_pool]     = USD %.2f m\n", E_pool))
+cat(sprintf("SD[Y_pool]    = USD %.2f m\n", SD_pool))
+cat(sprintf("VaR(99.5%%)   = USD %.1f m\n", VaR_995))
+cat(sprintf("VaR(99.75%%)  = USD %.1f m\n", VaR_9975))
+cat(sprintf("Cap suff <=   = %.2f%%\n", cap_suff))
 
 
 # ── SECTION 5: Premium derivation ─────────────────────────────────────────────
@@ -310,7 +310,6 @@ run_scen <- function(label, lam_s, mu_X_s, CV_s, D_s, n_s, q_s,
               label, var_995, sol, flag))
   invisible(list(var = var_995, suff = sol))
 }
-
 run_scen("lambda=0.10 (low instability)",                       0.10,   mu_X, CV_X, D,       n, 0)
 run_scen("lambda=0.30 (baseline, q=0)",                         lambda, mu_X, CV_X, D,       n, 0)
 run_scen("lambda=0.35 (stress; rounded from 0.38)",             0.35,   mu_X, CV_X, D,       n, 0)
@@ -358,6 +357,78 @@ for (rho in c(0.20, 0.40)) {
   cat(sprintf("  n=%d, rho=%.2f: CV_pool = %.4f (%.1f%% of single)\n",
       n, rho, cv_p, cv_p / CV_s * 100))
 }
+
+
+# ── SECTION 9: Tail statistics (10 million simulated years) ──────────────────
+# 500,000 iterations give too few tail observations to resolve exceedance
+# probabilities below about 0.01%, so ES and exceedance probabilities in
+# Table 8 of the paper come from this vectorised 10-million-year run.
+# Same model as sim_pool_q (common-shock Poisson, occurrence XL), faster code.
+tail_run <- function(label, lam_s, mu_X_s, CV_s, D_s, n_s, q_s,
+                     Nsim = 1e7, batch = 1e6, seed = 2026, cap_mult = Cap_mult) {
+  sig_s <- sqrt(log(1 + CV_s^2)); mln_s <- log(mu_X_s) - 0.5 * sig_s^2
+  set.seed(seed)
+  pool <- numeric(Nsim)
+  for (b in seq_len(Nsim / batch)) {
+    Z0  <- rpois(batch, q_s * lam_s)
+    Ni  <- matrix(rpois(batch * n_s, (1 - q_s) * lam_s), nrow = batch) + Z0
+    cnt <- rowSums(Ni)
+    K   <- sum(cnt)
+    pb  <- numeric(batch)
+    if (K > 0) {
+      yrs <- rep.int(seq_len(batch), cnt)
+      rec <- pmin(pmax(rlnorm(K, mln_s, sig_s) - D_s, 0), cap_mult * D_s)
+      rs  <- rowsum(rec, yrs, reorder = FALSE)
+      pb[as.integer(rownames(rs))] <- rs[, 1]
+    }
+    pool[((b - 1) * batch + 1):(b * batch)] <- pb / USD_rate
+  }
+  v   <- quantile(pool, 0.995)
+  ex  <- mean(pool > 200)
+  cat(sprintf("  %-42s mean=%6.2f VaR99.5=%6.1f ES99.5=%6.1f exceed200=%.4f%%\n",
+              label, mean(pool), v, mean(pool[pool >= v]), ex * 100))
+  invisible(pool)
+}
+cat("\n=== TAIL STATISTICS (10,000,000 simulated years) ===\n")
+tail_run("lambda=0.10",                      0.10,   mu_X, CV_X, D,      n, 0)
+tail_run("lambda=0.110 (lower 95% CI)",      0.110,  mu_X, CV_X, D,      n, 0)
+tail_run("lambda=0.15 (p=0.50 thinning)",    0.15,   mu_X, CV_X, D,      n, 0)
+tail_run("lambda=0.225 (p=0.75 thinning)",   0.225,  mu_X, CV_X, D,      n, 0)
+tail_run("lambda=0.30 (baseline)",           lambda, mu_X, CV_X, D,      n, 0)
+tail_run("lambda=0.35",                      0.35,   mu_X, CV_X, D,      n, 0)
+tail_run("lambda=0.4235",                    0.4235, mu_X, CV_X, D,      n, 0)
+tail_run("lambda=0.50",                      0.50,   mu_X, CV_X, D,      n, 0)
+tail_run("lambda=0.653 (upper 95% CI)",      0.653,  mu_X, CV_X, D,      n, 0)
+tail_run("Mean=1,500m",                      lambda, 1500, CV_X, D,      n, 0)
+tail_run("Mean=3,000m",                      lambda, 3000, CV_X, D,      n, 0)
+tail_run("CV=1.0",                           lambda, mu_X, 1.0,  D,      n, 0)
+tail_run("CV=1.2",                           lambda, mu_X, 1.2,  D,      n, 0)
+tail_run("CV=2.0",                           lambda, mu_X, 2.0,  D,      n, 0)
+tail_run("D=1.0xL",                          lambda, mu_X, CV_X, L_pool, n, 0)
+tail_run("q=0.20",                           lambda, mu_X, CV_X, D,      n, 0.20)
+tail_run("q=0.40",                           lambda, mu_X, CV_X, D,      n, 0.40)
+tail_run("lambda=0.653, q=0.20",             0.653,  mu_X, CV_X, D,      n, 0.20)
+tail_run("lambda=0.653, q=0.40",             0.653,  mu_X, CV_X, D,      n, 0.40)
+
+# ── SECTION 10: March 2026 scenario (three Kenyan failures) and Kenya premium ─
+cat("\n=== MARCH 2026 SCENARIO (Kenya, D = 1.5 x 0.5% x GEP) ===\n")
+GEP_K <- 201421.714
+D_K   <- 1.5 * GEP_K * 0.005                       # 1,510.663
+lev   <- function(d) exp(mu_ln + sigma_ln^2 / 2) * (1 - pnorm((log(d) - mu_ln - sigma_ln^2) / sigma_ln)) -
+                     d * (1 - pnorm((log(d) - mu_ln) / sigma_ln))   # E[(X-d)+]
+ev_event <- lev(D_K) - lev(11 * D_K)
+cat(sprintf("Plug-in: 3 x (2000 - D) = %.1f m KSh = USD %.2f m\n",
+            3 * (2000 - D_K), 3 * (2000 - D_K) / USD_rate))
+cat(sprintf("Expected per event = %.1f; three events = %.0f m KSh = USD %.1f m\n",
+            ev_event, 3 * ev_event, 3 * ev_event / USD_rate))
+set.seed(2026)
+rec3 <- replicate(4e6, sum(pmin(pmax(rlnorm(3, mu_ln, sigma_ln) - D_K, 0), 10 * D_K))) / USD_rate
+cat(sprintf("MC (4m trials): median=%.1f p95=%.1f p99=%.1f USD m; P(zero)=%.1f%%\n",
+            median(rec3), quantile(rec3, 0.95), quantile(rec3, 0.99), mean(rec3 == 0) * 100))
+cat("\n=== KENYA-SCALE LOADED PREMIUM ===\n")
+prem_rate <- (E_Yi / (GEP_pool)) * 1.13
+cat(sprintf("Loaded rate = %.4f%%; Kenya premium = KSh %.2f m = USD %.0f\n",
+            prem_rate * 100, prem_rate * GEP_K, prem_rate * GEP_K / USD_rate * 1e6))
 
 cat("\n=== SIMULATION COMPLETE ===\n")
 cat("Model: occurrence XL (v2); D=487.5m; cap=10D=4,875m per activation event\n")

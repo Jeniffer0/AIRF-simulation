@@ -63,15 +63,25 @@ Key appendices:
 
 ---
 
-## Key simulation results
+## Key simulation results (occurrence excess-of-loss model, R2)
 
 | Quantity | Value | Paper |
 |----------|-------|-------|
-| E[Y(i)] per country per year | KSh ~268m (USD ~2.1m) | Section 5 |
-| E[Y_pool] (8 countries) | USD ~16m/year | Table 3 |
-| VaR(99.5%) — Solvency II | USD ~193 million | Table 3 |
-| Solvency at USD 200m capital | ~99.55% | Table 3 |
-| Annual premium per country | USD ~2.0–2.5 million | Table 3 |
+| E[Y(i)] per stylised member per year | KSh 370.9m (USD 2.85m) | Section 5 |
+| E[Y_pool] (8 members) | USD 22.79m/year | Table 4 |
+| VaR(99.5%), 500,000 iterations | USD 106.5m | Table 4 |
+| VaR(99.75%), 500,000 iterations | USD 116.9m | Table 4 |
+| Loaded premium rate | 0.645% of GEP | Section 5 |
+| Annual premium per stylised member | USD 3,223,718 | Section 5 |
+| Kenya-scale premium | USD 9,989,643 | Section 5 |
+
+Table 6 (frequency, severity and common-shock stress) uses 10 million simulated years and is printed by the same script.
+
+## What is and is not verified
+
+- The GitHub Actions workflow runs `AIRF_simulation_VERIFIED.R` (R 4.3, seed 2026) on every commit and uploads its output. The script prints its calibration checks; it does not stop the workflow if a check fails.
+- The R script uses the extracted ICL summary values as fixed inputs. `AIRF_supplementary_checks.py` reads the 2024 IRA workbook directly and reproduces the 33 ICL observations, the severity-CV sensitivity, and the frequency sensitivities (lambda = 0.25, 0.35 and 0.4706). The workflow does not run it.
+- Table 7 of the paper is a deterministic illustration and is not produced by these scripts.
 
 ---
 

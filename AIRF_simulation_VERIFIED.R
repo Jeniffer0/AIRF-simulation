@@ -177,8 +177,8 @@ mu_ln    <- log(mu_X) - 0.5*sigma_ln^2
 # country i during one simulated year. Each episode is an independent Poisson draw.
 lambda   <- 0.30     # Poisson rate: 6 events / 20 years (2005-2024, Kenya-anchored)
                    # Six confirmed insurer-failure episodes: five pre-2024 events
-                   # (see Table 4b) plus Invesco Assurance (statutory management 2024).
-                   # 6 / 20 = 0.30 per year. See manuscript Section 4.3 and Table 4b.
+                   # (see Tables 2 and 3 of the paper) plus Invesco Assurance (statutory management 2024).
+                   # 6 / 20 = 0.30 per year. See manuscript Section 4.3 and Tables 2 and 3. A seventh event (Xplico, Dec 2023) gives 0.35.
 
 # Deductible and cap (occurrence XL structure; Appendix A.6):
 # D     = per-activation-event deductible = 1.5 * L_pool
@@ -191,7 +191,7 @@ D        <- 1.5 * L_pool       # = 487.5m: per-activation-event deductible
 Cap_mult <- 10.0               # coverage limit multiplier per Appendix A.6
 
 n        <- 8        # stylised founding member countries
-USD_rate <- 130.0    # KSh per USD (calibration-period spot rate, 2005-2024)
+USD_rate <- 130.0    # KSh per USD (fixed reporting conversion assumption, not a spot rate)
 
 cat(sprintf("\nLognormal parameters:\n  sigma_ln = %.4f  [1.086]\n  mu_ln    = %.4f  [7.012]\n",
     sigma_ln, mu_ln))
@@ -312,7 +312,7 @@ run_scen <- function(label, lam_s, mu_X_s, CV_s, D_s, n_s, q_s,
 }
 run_scen("lambda=0.10 (low instability)",                       0.10,   mu_X, CV_X, D,       n, 0)
 run_scen("lambda=0.30 (baseline, q=0)",                         lambda, mu_X, CV_X, D,       n, 0)
-run_scen("lambda=0.35 (stress; rounded from 0.38)",             0.35,   mu_X, CV_X, D,       n, 0)
+run_scen("lambda=0.35 (seven events, incl. Xplico)",             0.35,   mu_X, CV_X, D,       n, 0)
 run_scen("lambda=0.50 (crisis, doubled)",                       0.50,   mu_X, CV_X, D,       n, 0)
 run_scen("Mean=3,000m (haircut sensitivity)",                    lambda, 3000, CV_X, D,       n, 0)
 run_scen("CV=2.0 (heavier tail)",                               lambda, mu_X, 2.0,  D,       n, 0)
@@ -362,7 +362,7 @@ for (rho in c(0.20, 0.40)) {
 # ── SECTION 9: Tail statistics (10 million simulated years) ──────────────────
 # 500,000 iterations give too few tail observations to resolve exceedance
 # probabilities below about 0.01%, so ES and exceedance probabilities in
-# Table 8 of the paper come from this vectorised 10-million-year run.
+# Table 6 of the paper come from this vectorised 10-million-year run.
 # Same model as sim_pool_q (common-shock Poisson, occurrence XL), faster code.
 tail_run <- function(label, lam_s, mu_X_s, CV_s, D_s, n_s, q_s,
                      Nsim = 1e7, batch = 1e6, seed = 2026, cap_mult = Cap_mult) {

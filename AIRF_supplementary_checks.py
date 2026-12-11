@@ -8,6 +8,7 @@ import numpy as np, openpyxl
 from scipy import stats
 from scipy.stats import norm
 warnings.filterwarnings("ignore")
+LAM = 0.35   # baseline Poisson rate: 7 events / 20 years (R2 baseline, includes Xplico)
 path = sys.argv[1] if len(sys.argv) > 1 else "data/IRA_Kenya_Annual_Statistics_2024.xlsx"
 EXCL = {"TOTAL","INSURERS","REINSURERS","CONTINENTAL REINSURANCE","EAST AFRICA REINSURANCE",
         "WAICA REINSURANCE KENYA LIMITED","GHANA REINSURANCE COMPANY","KENYA REINSURANCE CORPORATION"}
@@ -31,19 +32,19 @@ cdfc = lambda x: (norm.cdf((np.log(x)-mu)/sd) - norm.cdf((np.log(u)-mu)/sd)) / (
 print("top-10 tail KS p: Pareto %.2f, lognormal %.2f" % (stats.kstest(ex, lambda x: 1-(u/x)**a).pvalue, stats.kstest(ex, cdfc).pvalue))
 # Poisson frequency
 from scipy.stats import gamma
-print("Jeffreys posterior mean %.3f, 95%% CI %s" % (6.5/20, np.round(gamma.ppf([.025, .975], 6.5, scale=1/20), 3)))
+print("Jeffreys posterior mean %.3f, 95%% CI %s" % (7.5/20, np.round(gamma.ppf([.025, .975], 7.5, scale=1/20), 3)))
 # Deductible vs loaded premium (analytic, lognormal, occurrence XL with 10D layer)
 L, G, sg, m, mean = 325., 65000., 1.0857, 7.0116, 2000.
 lev = lambda d: mean*norm.cdf((m+sg**2-np.log(d))/sg) - d*norm.cdf((m+sg**2-np.log(d))/sg - sg)
 for kk in (1, 1.5, 2, 3, 4, 5):
-    D = kk*L; EY = 0.30*(lev(D)-lev(11*D))
+    D = kk*L; EY = LAM*(lev(D)-lev(11*D))
     print("D=%.1fL  E[Y]=%.1f  loaded rate=%.3f%% of GEP" % (kk, EY, EY/G*1.13*100))
 # Pareto severity sensitivity (8 independent members, 1,000,000 years)
 rng = np.random.default_rng(2026); D = 487.5; cap = 10*D; N = 1_000_000
 def run(sampler):
     global rng
     rng = np.random.default_rng(2026)
-    n = rng.poisson(0.30*8, N); x = sampler(n.sum())
+    n = rng.poisson(LAM*8, N); x = sampler(n.sum())
     y = np.minimum(np.maximum(x-D, 0), cap)
     pool = np.bincount(np.repeat(np.arange(N), n), weights=y, minlength=N)/130
     return round(pool.mean(), 2), np.round(np.quantile(pool, [.995, .9975]), 1)
@@ -57,13 +58,13 @@ for cv in (0.64, 0.78, 1.0, 1.5, 2.0):
     print("CV %.2f:" % cv, run(lambda t: rng.lognormal(m2, sg2, t)))
 
 
-# Frequency sensitivity: excluding Invesco (lambda 0.25) and adding Xplico (lambda 0.35)
+# Frequency sensitivity: excluding Invesco (lambda 0.25), six-event register (0.30) and March 2026 with Xplico (0.4706)
 def freq_sensitivity():
     import numpy as np
     r = np.random.default_rng(2026)
     D = 487.5
     N = 2_000_000
-    for lam in (0.25, 0.35, 0.4706):
+    for lam in (0.25, 0.30, 0.4706):
         n = r.poisson(lam * 8, N)
         x = r.lognormal(7.0116, 1.0857, n.sum())
         y = np.minimum(np.maximum(x - D, 0), 10 * D)

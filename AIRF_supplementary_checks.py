@@ -55,3 +55,20 @@ print("Pareto 2.4:", run(lambda t: xm*(1-rng.random(t))**(-1/a)))
 for cv in (0.64, 0.78, 1.0, 1.5, 2.0):
     sg2 = np.sqrt(np.log(1+cv**2)); m2 = np.log(2000) - sg2**2/2
     print("CV %.2f:" % cv, run(lambda t: rng.lognormal(m2, sg2, t)))
+
+
+# Frequency sensitivity: excluding Invesco (lambda 0.25) and adding Xplico (lambda 0.35)
+def freq_sensitivity():
+    import numpy as np
+    r = np.random.default_rng(2026)
+    D = 487.5
+    N = 2_000_000
+    for lam in (0.25, 0.35):
+        n = r.poisson(lam * 8, N)
+        x = r.lognormal(7.0116, 1.0857, n.sum())
+        y = np.minimum(np.maximum(x - D, 0), 10 * D)
+        p = np.bincount(np.repeat(np.arange(N), n), weights=y, minlength=N) / 130
+        print(lam, round(p.mean(), 1), np.quantile(p, [0.995, 0.9975]).round(1))
+
+if __name__ == "__main__":
+    freq_sensitivity()

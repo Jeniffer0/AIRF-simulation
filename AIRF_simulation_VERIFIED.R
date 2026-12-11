@@ -175,10 +175,11 @@ mu_ln    <- log(mu_X) - 0.5*sigma_ln^2
 # Frequency: N_i ~ Poisson(lambda)
 # N_i = number of activation events (insurer statutory management episodes) in
 # country i during one simulated year. Each episode is an independent Poisson draw.
-lambda   <- 0.30     # Poisson rate: 6 events / 20 years (2005-2024, Kenya-anchored)
-                   # Six confirmed insurer-failure episodes: five pre-2024 events
-                   # (see Tables 2 and 3 of the paper) plus Invesco Assurance (statutory management 2024).
-                   # 6 / 20 = 0.30 per year. See manuscript Section 4.3 and Tables 2 and 3. A seventh event (Xplico, Dec 2023) gives 0.35.
+lambda   <- 0.35     # Poisson rate: 7 events / 20 years (2005-2024, Kenya-anchored)
+                   # Seven insurer statutory-management episodes: Standard Assurance, United,
+                   # Blue Shield, Concord, Resolution, Xplico (Dec 2023) and Invesco (2024).
+                   # The earlier six-event register (lambda = 0.30) is run as a sensitivity.
+                   # 7 / 20 = 0.35 per year. See manuscript Section 4.3 and Tables 2 and 3.
 
 # Deductible and cap (occurrence XL structure; Appendix A.6):
 # D     = per-activation-event deductible = 1.5 * L_pool
@@ -311,8 +312,8 @@ run_scen <- function(label, lam_s, mu_X_s, CV_s, D_s, n_s, q_s,
   invisible(list(var = var_995, suff = sol))
 }
 run_scen("lambda=0.10 (low instability)",                       0.10,   mu_X, CV_X, D,       n, 0)
-run_scen("lambda=0.30 (baseline, q=0)",                         lambda, mu_X, CV_X, D,       n, 0)
-run_scen("lambda=0.35 (seven events, incl. Xplico)",             0.35,   mu_X, CV_X, D,       n, 0)
+run_scen("lambda=0.35 (baseline, seven events, q=0)",          lambda, mu_X, CV_X, D,       n, 0)
+run_scen("lambda=0.30 (six-event register, q=0)",              0.30,   mu_X, CV_X, D,       n, 0)
 run_scen("lambda=0.50 (crisis, doubled)",                       0.50,   mu_X, CV_X, D,       n, 0)
 run_scen("Mean=3,000m (haircut sensitivity)",                    lambda, 3000, CV_X, D,       n, 0)
 run_scen("CV=2.0 (heavier tail)",                               lambda, mu_X, 2.0,  D,       n, 0)
@@ -391,12 +392,14 @@ tail_run <- function(label, lam_s, mu_X_s, CV_s, D_s, n_s, q_s,
 }
 cat("\n=== TAIL STATISTICS (10,000,000 simulated years) ===\n")
 tail_run("lambda=0.10",                      0.10,   mu_X, CV_X, D,      n, 0)
-tail_run("lambda=0.110 (lower 95% CI)",      0.110,  mu_X, CV_X, D,      n, 0)
+tail_run("lambda=0.110 (lower 95% CI, six events)", 0.110, mu_X, CV_X, D,      n, 0)
+tail_run("lambda=0.141 (lower 95% CI, seven events)", 0.141, mu_X, CV_X, D,    n, 0)
 tail_run("lambda=0.15 (p=0.50 thinning)",    0.15,   mu_X, CV_X, D,      n, 0)
 tail_run("lambda=0.225 (p=0.75 thinning)",   0.225,  mu_X, CV_X, D,      n, 0)
-tail_run("lambda=0.30 (baseline)",           lambda, mu_X, CV_X, D,      n, 0)
-tail_run("lambda=0.35",                      0.35,   mu_X, CV_X, D,      n, 0)
-tail_run("lambda=0.4235",                    0.4235, mu_X, CV_X, D,      n, 0)
+tail_run("lambda=0.35 (baseline, seven events)", lambda, mu_X, CV_X, D,     n, 0)
+tail_run("lambda=0.30 (six-event register)",  0.30,   mu_X, CV_X, D,      n, 0)
+tail_run("lambda=0.4235 (March 2026, 6+3 events)", 0.4235, mu_X, CV_X, D,    n, 0)
+tail_run("lambda=0.4706 (March 2026, 7+3 events)", 0.4706, mu_X, CV_X, D,    n, 0)
 tail_run("lambda=0.50",                      0.50,   mu_X, CV_X, D,      n, 0)
 tail_run("lambda=0.653 (upper 95% CI)",      0.653,  mu_X, CV_X, D,      n, 0)
 tail_run("Mean=1,500m",                      lambda, 1500, CV_X, D,      n, 0)
@@ -409,6 +412,9 @@ tail_run("q=0.20",                           lambda, mu_X, CV_X, D,      n, 0.20
 tail_run("q=0.40",                           lambda, mu_X, CV_X, D,      n, 0.40)
 tail_run("lambda=0.653, q=0.20",             0.653,  mu_X, CV_X, D,      n, 0.20)
 tail_run("lambda=0.653, q=0.40",             0.653,  mu_X, CV_X, D,      n, 0.40)
+tail_run("lambda=0.721 (upper 95% CI, seven events)", 0.721, mu_X, CV_X, D,    n, 0)
+tail_run("lambda=0.721, q=0.20",             0.721,  mu_X, CV_X, D,      n, 0.20)
+tail_run("lambda=0.721, q=0.40",             0.721,  mu_X, CV_X, D,      n, 0.40)
 
 # ── SECTION 10: March 2026 scenario (three Kenyan failures) and Kenya premium ─
 cat("\n=== MARCH 2026 SCENARIO (Kenya, D = 1.5 x 0.5% x GEP) ===\n")

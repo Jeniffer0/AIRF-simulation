@@ -1,0 +1,57 @@
+"""AIRF supplementary checks (Python). Reproduces the data-based checks quoted in Sections 2.3 and 4.4
+and the deductible/premium and Pareto-severity sensitivities. Not part of the R simulation.
+Usage: python AIRF_supplementary_checks.py data/IRA_Kenya_Annual_Statistics_2024.xlsx
+Requires: numpy, scipy, openpyxl.
+"""
+import sys, warnings
+import numpy as np, openpyxl
+from scipy import stats
+from scipy.stats import norm
+warnings.filterwarnings("ignore")
+path = sys.argv[1] if len(sys.argv) > 1 else "data/IRA_Kenya_Annual_Statistics_2024.xlsx"
+EXCL = {"TOTAL","INSURERS","REINSURERS","CONTINENTAL REINSURANCE","EAST AFRICA REINSURANCE",
+        "WAICA REINSURANCE KENYA LIMITED","GHANA REINSURANCE COMPANY","KENYA REINSURANCE CORPORATION"}
+wb = openpyxl.load_workbook(path, data_only=True)
+icl = []
+for s in ["APPENDIX 6 I","APPENDIX 6 II","APPENDIX 6 III","APPENDIX 6 IV"]:
+    rows = [list(r) for r in wb[s].iter_rows(values_only=True)]
+    names = rows[3][1:]
+    k = [i for i, r in enumerate(rows) if r[1] and "Insurance Contract Liabil" in str(r[1])][0]
+    for n, v in zip(names, rows[k][1:]):
+        if n and isinstance(v, (int, float)) and v > 0 and str(n).strip().upper() not in EXCL:
+            icl.append(v / 1000)
+v = np.sort(np.array(icl)); l = np.log(v); mu, sd = l.mean(), l.std(ddof=1)
+print("n, mean, CV:", len(v), round(v.mean(), 1), round(v.std(ddof=1) / v.mean(), 3))
+print("Shapiro-Wilk p:", round(stats.shapiro(l).pvalue, 3))
+s = v[::-1]
+for k in (8, 10):
+    print("Hill alpha k=%d: %.2f" % (k, 1 / np.mean(np.log(s[:k] / s[k]))))
+u = s[10]; ex = s[:10]; a = 10 / np.sum(np.log(ex / u))
+cdfc = lambda x: (norm.cdf((np.log(x)-mu)/sd) - norm.cdf((np.log(u)-mu)/sd)) / (1 - norm.cdf((np.log(u)-mu)/sd))
+print("top-10 tail KS p: Pareto %.2f, lognormal %.2f" % (stats.kstest(ex, lambda x: 1-(u/x)**a).pvalue, stats.kstest(ex, cdfc).pvalue))
+# Poisson frequency
+from scipy.stats import gamma
+print("Jeffreys posterior mean %.3f, 95%% CI %s" % (6.5/20, np.round(gamma.ppf([.025, .975], 6.5, scale=1/20), 3)))
+# Deductible vs loaded premium (analytic, lognormal, occurrence XL with 10D layer)
+L, G, sg, m, mean = 325., 65000., 1.0857, 7.0116, 2000.
+lev = lambda d: mean*norm.cdf((m+sg**2-np.log(d))/sg) - d*norm.cdf((m+sg**2-np.log(d))/sg - sg)
+for kk in (1, 1.5, 2, 3, 4, 5):
+    D = kk*L; EY = 0.30*(lev(D)-lev(11*D))
+    print("D=%.1fL  E[Y]=%.1f  loaded rate=%.3f%% of GEP" % (kk, EY, EY/G*1.13*100))
+# Pareto severity sensitivity (8 independent members, 1,000,000 years)
+rng = np.random.default_rng(2026); D = 487.5; cap = 10*D; N = 1_000_000
+def run(sampler):
+    global rng
+    rng = np.random.default_rng(2026)
+    n = rng.poisson(0.30*8, N); x = sampler(n.sum())
+    y = np.minimum(np.maximum(x-D, 0), cap)
+    pool = np.bincount(np.repeat(np.arange(N), n), weights=y, minlength=N)/130
+    return round(pool.mean(), 2), np.round(np.quantile(pool, [.995, .9975]), 1)
+print("Lognormal:", run(lambda t: rng.lognormal(m, sg, t)))
+a = 2.4; xm = 2000*(a-1)/a
+print("Pareto 2.4:", run(lambda t: xm*(1-rng.random(t))**(-1/a)))
+
+# Severity CV sensitivity (same mean 2,000; D = 487.5; 10D layer; 8 independent members; 1,000,000 years)
+for cv in (0.64, 0.78, 1.0, 1.5, 2.0):
+    sg2 = np.sqrt(np.log(1+cv**2)); m2 = np.log(2000) - sg2**2/2
+    print("CV %.2f:" % cv, run(lambda t: rng.lognormal(m2, sg2, t)))

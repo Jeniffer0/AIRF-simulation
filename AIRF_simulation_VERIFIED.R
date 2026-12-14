@@ -6,10 +6,11 @@
 # Author: Jeniffer Nasike Atetwe
 # jeniffernasike@gmail.com
 # =============================================================================
-# DATA SOURCE: IRA Kenya Annual Insurance Industry Statistics 2023 & 2024
+# DATA SOURCE: IRA Kenya Annual Insurance Industry Statistics 2023, 2024 & 2025
 #   https://www.ira.go.ke/index.php/publications/statistics
 #   Files: IRA_Kenya_Annual_Statistics_2023.xlsx
 #          IRA_Kenya_Annual_Statistics_2024.xlsx
+#          IRA_Kenya_Annual_Statistics_2025.xlsx
 # =============================================================================
 #
 # CHANGES FROM v1 (R2 revision - AIRF_simulation_VERIFIED.R):
@@ -161,6 +162,15 @@ count_death_2023_raw <- 2676L   # Appendix 45 raw total row
 cat(sprintf("Mean death 2024: KSh %d [793,084] %s\n", mean_death_2024, if(mean_death_2024==793084L)"✓" else "✗"))
 cat(sprintf("PCF adequacy:    %.1f%%   [63.1%%]  %s\n",
     500000/mean_death_2024*100, if(abs(500000/mean_death_2024*100-63.1)<0.1)"✓" else "≈"))
+
+# 2025 data (IRA Kenya 2025, Appendix 1 insurers' total; Appendices 51 and 52, death column; general insurance only)
+total_ir_2025_m  <- 221251.7   # KSh millions (Appendix 1, 2025; Insurance Revenue, insurers only)
+mean_death_2025  <- 856629L    # KSh (Appendix 52 / Appendix 51, 2025)
+count_death_2025 <- 2714L      # IRA reports 2,714.37 (fractional counts)
+cat(sprintf("Total IR 2025: KSh %.1f million [221,251.7]\n", total_ir_2025_m))
+cat(sprintf("Mean death 2025: KSh %d [856,629] %s\n", mean_death_2025, if(mean_death_2025==856629L)"✓" else "✗"))
+cat(sprintf("PCF adequacy (KSh 500,000 cap vs 2025 mean claim): %.1f%%  [58.4%%]  %s\n",
+    500000/mean_death_2025*100, if(abs(500000/mean_death_2025*100-58.4)<0.1)"✓" else "≈"))
 
 
 # ── SECTION 2: Model parameters ───────────────────────────────────────────────
@@ -363,7 +373,7 @@ for (rho in c(0.20, 0.40)) {
 # ── SECTION 9: Tail statistics (10 million simulated years) ──────────────────
 # 500,000 iterations give too few tail observations to resolve exceedance
 # probabilities below about 0.01%, so ES and exceedance probabilities in
-# Table 6 of the paper come from this vectorised 10-million-year run.
+# Table A3 of the paper come from this vectorised 10-million-year run.
 # Same model as sim_pool_q (common-shock Poisson, occurrence XL), faster code.
 tail_run <- function(label, lam_s, mu_X_s, CV_s, D_s, n_s, q_s,
                      Nsim = 1e7, batch = 1e6, seed = 2026, cap_mult = Cap_mult) {
@@ -398,8 +408,8 @@ tail_run("lambda=0.15 (p=0.50 thinning)",    0.15,   mu_X, CV_X, D,      n, 0)
 tail_run("lambda=0.225 (p=0.75 thinning)",   0.225,  mu_X, CV_X, D,      n, 0)
 tail_run("lambda=0.35 (baseline, seven events)", lambda, mu_X, CV_X, D,     n, 0)
 tail_run("lambda=0.30 (six-event register)",  0.30,   mu_X, CV_X, D,      n, 0)
-tail_run("lambda=0.4235 (March 2026, 6+3 events)", 0.4235, mu_X, CV_X, D,    n, 0)
-tail_run("lambda=0.4706 (March 2026, 7+3 events)", 0.4706, mu_X, CV_X, D,    n, 0)
+tail_run("lambda=0.4235 (March 2026, general insurers only, 7+2 events)", 0.4235, mu_X, CV_X, D,    n, 0)
+tail_run("lambda=0.4706 (March 2026 incl. one life insurer, 7+3 events; outside general-insurance scope)", 0.4706, mu_X, CV_X, D,    n, 0)
 tail_run("lambda=0.50",                      0.50,   mu_X, CV_X, D,      n, 0)
 tail_run("lambda=0.653 (upper 95% CI)",      0.653,  mu_X, CV_X, D,      n, 0)
 tail_run("Mean=1,500m",                      lambda, 1500, CV_X, D,      n, 0)
@@ -416,19 +426,19 @@ tail_run("lambda=0.721 (upper 95% CI, seven events)", 0.721, mu_X, CV_X, D,    n
 tail_run("lambda=0.721, q=0.20",             0.721,  mu_X, CV_X, D,      n, 0.20)
 tail_run("lambda=0.721, q=0.40",             0.721,  mu_X, CV_X, D,      n, 0.40)
 
-# ── SECTION 10: March 2026 scenario (three Kenyan failures) and Kenya premium ─
-cat("\n=== MARCH 2026 SCENARIO (Kenya, D = 1.5 x 0.5% x GEP) ===\n")
-GEP_K <- 201421.714
-D_K   <- 1.5 * GEP_K * 0.005                       # 1,510.663
+# ── SECTION 10: March 2026 scenario (two general-insurer failures; one life insurer is outside scope) and Kenya premium ─
+cat("\n=== MARCH 2026 SCENARIO (Kenya, two general insurers, D = 1.5 x 0.5% x 2025 insurance revenue) ===\n")
+GEP_K <- 221251.669                                # Kenya insurance revenue 2025 (Appendix 1), KSh m
+D_K   <- 1.5 * GEP_K * 0.005                       # 1,659.388
 lev   <- function(d) exp(mu_ln + sigma_ln^2 / 2) * (1 - pnorm((log(d) - mu_ln - sigma_ln^2) / sigma_ln)) -
                      d * (1 - pnorm((log(d) - mu_ln) / sigma_ln))   # E[(X-d)+]
 ev_event <- lev(D_K) - lev(11 * D_K)
-cat(sprintf("Plug-in: 3 x (2000 - D) = %.1f m KSh = USD %.2f m\n",
-            3 * (2000 - D_K), 3 * (2000 - D_K) / USD_rate))
-cat(sprintf("Expected per event = %.1f; three events = %.0f m KSh = USD %.1f m\n",
-            ev_event, 3 * ev_event, 3 * ev_event / USD_rate))
+cat(sprintf("Plug-in: 2 x (2000 - D) = %.1f m KSh = USD %.2f m\n",
+            2 * (2000 - D_K), 2 * (2000 - D_K) / USD_rate))
+cat(sprintf("Expected per event = %.1f; two events = %.0f m KSh = USD %.1f m\n",
+            ev_event, 2 * ev_event, 2 * ev_event / USD_rate))
 set.seed(2026)
-rec3 <- replicate(4e6, sum(pmin(pmax(rlnorm(3, mu_ln, sigma_ln) - D_K, 0), 10 * D_K))) / USD_rate
+rec3 <- replicate(4e6, sum(pmin(pmax(rlnorm(2, mu_ln, sigma_ln) - D_K, 0), 10 * D_K))) / USD_rate
 cat(sprintf("MC (4m trials): median=%.1f p95=%.1f p99=%.1f USD m; P(zero)=%.1f%%\n",
             median(rec3), quantile(rec3, 0.95), quantile(rec3, 0.99), mean(rec3 == 0) * 100))
 cat("\n=== KENYA-SCALE LOADED PREMIUM ===\n")
@@ -439,4 +449,4 @@ cat(sprintf("Loaded rate = %.4f%%; Kenya premium = KSh %.2f m = USD %.0f\n",
 cat("\n=== SIMULATION COMPLETE ===\n")
 cat("Model: occurrence XL (v2); D=487.5m; cap=10D=4,875m per activation event\n")
 cat("All results reproducible: set.seed(2026), R >= 4.3\n")
-cat("Source: IRA Kenya Annual Insurance Industry Statistics 2023 and 2024\n")
+cat("Source: IRA Kenya Annual Insurance Industry Statistics 2023, 2024 and 2025\n")

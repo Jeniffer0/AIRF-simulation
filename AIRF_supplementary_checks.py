@@ -94,5 +94,21 @@ def gof_diagnostics(v):
 
 gof_diagnostics(v)
 
+# Table 7: deterministic illustration of the stressed regional scenario (Section 6.2)
+def table7():
+    GEP_KE = 201421.7                      # Kenya insurance revenue 2024, KSh m (Section 3.2)
+    D_KE = 1.5 * 0.005 * GEP_KE            # Kenya deductible, KSh m
+    D_UG = 1.5 * 0.005 * 65000.0           # stylised member deductible, KSh m
+    X = 2500.0                             # stressed loss per event, KSh m
+    rec = lambda D: min(max(X - D, 0.0), 10 * D)
+    ke, ug = rec(D_KE), rec(D_UG)
+    tot = 3 * ke + 1 * ug
+    print("Table 7: Kenya D=%.1f recovery/event=%.1f total(3)=%.1f; Uganda D=%.1f recovery=%.1f; pool total=%.1f KSh m"
+          % (D_KE, ke, 3 * ke, D_UG, ug, tot))
+    print("Gross loss KSh %.0fm = USD %.1fm; recovery USD %.1fm; remaining base USD %.1fm"
+          % (4 * X, 4 * X / 130, tot / 130, 200 - tot / 130))
+
+table7()
+
 if __name__ == "__main__":
     freq_sensitivity()

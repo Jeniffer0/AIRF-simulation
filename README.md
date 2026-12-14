@@ -81,7 +81,8 @@ Key appendices:
 | VaR(99.75%), 500,000 iterations | USD 126.8m | Section 5 (baseline results) |
 | Loaded premium rate | 0.752% of GEP | Section 4.8 |
 | Annual premium per stylised member | USD 3,757,535 | Section 4.8 |
-| Kenya-scale premium | USD 11,643,832 | Section 4.8 |
+| Kenya-scale premium, 2025 revenue (KSh 221,252m) | about USD 12.79m (R: USD 12,790,166) | Section 4.8 |
+| Kenya-scale premium, 2024 revenue (KSh 201,422m), for comparison | USD 11,643,832 | Section 4.8 (noted as 2024 value) |
 
 Table A3 (frequency, severity and common-shock stress) uses 10 million simulated years and is printed by the same script. The earlier six-event register (lambda = 0.30) is run as a sensitivity.
 

@@ -20,9 +20,20 @@ jobs:
         run: |
           Rscript AIRF_simulation_VERIFIED.R | tee simulation_results.txt
 
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Run supplementary Python checks
+        run: |
+          pip install numpy scipy openpyxl
+          python AIRF_supplementary_checks.py data/IRA_Kenya_Annual_Statistics_2024.xlsx | tee supplementary_results.txt
+
       - name: Upload simulation results as artifact
         uses: actions/upload-artifact@v4
         with:
           name: AIRF-simulation-results
-          path: simulation_results.txt
+          path: |
+            simulation_results.txt
+            supplementary_results.txt
           retention-days: 90

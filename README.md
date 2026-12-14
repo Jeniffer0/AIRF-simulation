@@ -15,14 +15,15 @@
 
 ```
 AIRF-simulation/
-├── AIRF_simulation_VERIFIED.R   ← Main simulation script
-├── README.md                    ← This file
+├── AIRF_simulation_VERIFIED.R       ← Main simulation script (R)
+├── AIRF_supplementary_checks.py     ← Supplementary checks (Python)
+├── README.md                        ← This file
 ├── data/
 │   ├── IRA_Kenya_Annual_Statistics_2023.xlsx   ← Source data
 │   └── IRA_Kenya_Annual_Statistics_2024.xlsx   ← Source data
 └── .github/
     └── workflows/
-        └── simulate.yml         ← GitHub Actions (auto-runs on every commit)
+        └── simulate.yml             ← GitHub Actions (auto-runs on every commit)
 ```
 
 ---
@@ -83,6 +84,7 @@ Table 6 (frequency, severity and common-shock stress) uses 10 million simulated 
 - The GitHub Actions workflow runs `AIRF_simulation_VERIFIED.R` (R 4.3, seed 2026) and then `AIRF_supplementary_checks.py` on every commit and uploads both outputs. The script prints its calibration checks; it does not stop the workflow if a check fails.
 - The R script uses the extracted ICL summary values as fixed inputs. `AIRF_supplementary_checks.py` reads the 2024 IRA workbook directly and reproduces the 33 ICL observations, the goodness-of-fit diagnostics of Section 2.3 (Shapiro-Wilk, Anderson-Darling, bootstrap Kolmogorov-Smirnov, AIC), the severity-CV sensitivity, and the frequency sensitivities (lambda = 0.25, 0.30 and 0.4706).
 - Table 7 of the paper (deterministic stress calculation) is reproduced by AIRF_supplementary_checks.py; the R script does not produce it.
+- The Python script also holds the seven-event register of Tables 2 and 3 and reproduces the frequency estimate (0.35), its exact 95% interval (0.141 to 0.721) and the dispersion test.
 
 ---
 

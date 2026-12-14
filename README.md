@@ -37,7 +37,7 @@ Key appendices:
 
 | Appendix | Content | Year |
 |----------|---------|------|
-| Appendix 1 | Insurance Revenue (GEP) by company | 2024 |
+| Appendix 1 | Insurance revenue by company (IFRS 17; used as a GEP proxy) | 2024 |
 | Appendix 6 I–IV | Balance sheets — Insurance Contract Liabilities | 2024 |
 | Appendix 45 & 46 | Motor death claim counts and amounts | 2023 |
 | Appendix 51 & 52 | Motor death claim counts and amounts | 2024 |
@@ -48,7 +48,7 @@ Key appendices:
 
 | Parameter | Real data value | Paper citation |
 |-----------|----------------|----------------|
-| Total GEP (insurers, 2024) | KSh 201,422 million ✓ | Section 4.5 |
+| Total insurance revenue (used as GEP proxy), 2024 | KSh 201,422 million ✓ | Section 3.2 |
 | ICL companies with ICL > 0 | 33 ✓ | Section 3.3 |
 | Mean ICL | KSh 4,865 million ✓ | Section 3.3 |
 | Empirical CV of ICL | 0.780 ✓ | Section 3.3 |
@@ -80,8 +80,8 @@ Table 6 (frequency, severity and common-shock stress) uses 10 million simulated 
 
 ## What is and is not verified
 
-- The GitHub Actions workflow runs `AIRF_simulation_VERIFIED.R` (R 4.3, seed 2026) on every commit and uploads its output. The script prints its calibration checks; it does not stop the workflow if a check fails.
-- The R script uses the extracted ICL summary values as fixed inputs. `AIRF_supplementary_checks.py` reads the 2024 IRA workbook directly and reproduces the 33 ICL observations, the severity-CV sensitivity, and the frequency sensitivities (lambda = 0.25, 0.30 and 0.4706). The workflow does not run it.
+- The GitHub Actions workflow runs `AIRF_simulation_VERIFIED.R` (R 4.3, seed 2026) and then `AIRF_supplementary_checks.py` on every commit and uploads both outputs. The script prints its calibration checks; it does not stop the workflow if a check fails.
+- The R script uses the extracted ICL summary values as fixed inputs. `AIRF_supplementary_checks.py` reads the 2024 IRA workbook directly and reproduces the 33 ICL observations, the goodness-of-fit diagnostics of Section 2.3 (Shapiro-Wilk, Anderson-Darling, bootstrap Kolmogorov-Smirnov, AIC), the severity-CV sensitivity, and the frequency sensitivities (lambda = 0.25, 0.30 and 0.4706).
 - Table 7 of the paper is a deterministic illustration and is not produced by these scripts.
 
 ---

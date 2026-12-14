@@ -2,6 +2,7 @@
 and the deductible/premium and Pareto-severity sensitivities. Not part of the R simulation.
 Usage: python AIRF_supplementary_checks.py data/IRA_Kenya_Annual_Statistics_2024.xlsx
 Requires: numpy, scipy, openpyxl.
+Also prints the goodness-of-fit diagnostics quoted in Section 2.3 (Anderson-Darling, bootstrap KS, AIC).
 """
 import sys, warnings
 import numpy as np, openpyxl
@@ -70,6 +71,28 @@ def freq_sensitivity():
         y = np.minimum(np.maximum(x - D, 0), 10 * D)
         p = np.bincount(np.repeat(np.arange(N), n), weights=y, minlength=N) / 130
         print(lam, round(p.mean(), 1), np.quantile(p, [0.995, 0.9975]).round(1))
+
+
+# Goodness-of-fit diagnostics for the 33 ICL values (Section 2.3): lognormal shape checks and competing fits
+def gof_diagnostics(v):
+    l = np.log(v); n = len(v); mu_, sd_ = l.mean(), l.std(ddof=1)
+    # Anderson-Darling statistic on the logs (normality, estimated parameters); 5% critical value from scipy
+    ad = stats.anderson(l, dist="norm")
+    print("Anderson-Darling A2 = %.2f; 5%% critical value = %.2f" % (ad.statistic, ad.critical_values[2]))
+    # Kolmogorov-Smirnov with estimated parameters: parametric bootstrap p-value (2,000 replicates, seed 2026)
+    ks_obs = stats.kstest(l, lambda x: norm.cdf(x, mu_, sd_)).statistic
+    g = np.random.default_rng(2026); cnt = 0; B = 2000
+    for _ in range(B):
+        z = g.normal(mu_, sd_, n)
+        cnt += stats.kstest(z, lambda x, m=z.mean(), d=z.std(ddof=1): norm.cdf(x, m, d)).statistic >= ks_obs
+    print("KS (estimated parameters, bootstrap) p = %.2f" % (cnt / B))
+    # AIC on the original ICL scale, location fixed at zero
+    ll = stats.lognorm.logpdf(v, *stats.lognorm.fit(v, floc=0)).sum()
+    lg = stats.gamma.logpdf(v, *stats.gamma.fit(v, floc=0)).sum()
+    lw = stats.weibull_min.logpdf(v, *stats.weibull_min.fit(v, floc=0)).sum()
+    print("AIC: lognormal %.1f, gamma %.1f, Weibull %.1f" % (4 - 2 * ll, 4 - 2 * lg, 4 - 2 * lw))
+
+gof_diagnostics(v)
 
 if __name__ == "__main__":
     freq_sensitivity()

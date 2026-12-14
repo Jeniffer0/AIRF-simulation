@@ -31,6 +31,10 @@ for k in (8, 10):
 u = s[10]; ex = s[:10]; a = 10 / np.sum(np.log(ex / u))
 cdfc = lambda x: (norm.cdf((np.log(x)-mu)/sd) - norm.cdf((np.log(u)-mu)/sd)) / (1 - norm.cdf((np.log(u)-mu)/sd))
 print("top-10 tail KS p: Pareto %.2f, lognormal %.2f" % (stats.kstest(ex, lambda x: 1-(u/x)**a).pvalue, stats.kstest(ex, cdfc).pvalue))
+# Observed versus fitted-lognormal counts above the empirical 90th and 95th percentiles (Section 4.4)
+for q in (0.90, 0.95):
+    t = np.quantile(v, q)
+    print("Above empirical %d%%ile: observed %d, fitted lognormal predicts %.1f" % (round(q*100), (v > t).sum(), len(v) * (1 - norm.cdf((np.log(t) - mu) / sd))))
 # Poisson frequency
 from scipy.stats import gamma
 print("Jeffreys posterior mean %.3f, 95%% CI %s" % (7.5/20, np.round(gamma.ppf([.025, .975], 7.5, scale=1/20), 3)))
@@ -109,6 +113,27 @@ def table7():
           % (4 * X, 4 * X / 130, tot / 130, 200 - tot / 130))
 
 table7()
+
+# Frequency calibration from the event register (Section 4.3): lambda-hat, exact Poisson CI, dispersion test
+# Event register: the seven Kenyan statutory-management episodes of Tables 2 and 3 (year, month, insurer).
+# Compiled by hand from Gazette notices, court records and PCF, IRA and press notices (see Tables 2 and 3).
+EVENTS = [(2005, 7, "United Insurance"), (2009, 3, "Standard Assurance"), (2011, 9, "Blue Shield"),
+          (2013, 2, "Concord"), (2022, 4, "Resolution"), (2023, 12, "Xplico"), (2024, 8, "Invesco")]
+
+def frequency_register():
+    from scipy.stats import chi2
+    years = [e[0] for e in EVENTS]
+    T = 20                                   # window 2005 to 2024
+    counts = np.array([sum(1 for y in years if y == yr) for yr in range(2005, 2025)])
+    k = counts.sum(); lam = k / T
+    lo, hi = chi2.ppf(0.025, 2 * k) / (2 * T), chi2.ppf(0.975, 2 * k + 2) / (2 * T)
+    disp = (T - 1) * counts.var(ddof=1) / counts.mean()
+    p2 = 2 * min(chi2.cdf(disp, T - 1), chi2.sf(disp, T - 1))
+    print("Register: %d events, %d years with an event, max per year %d" % (k, (counts > 0).sum(), counts.max()))
+    print("lambda = %.2f; exact 95%% CI [%.3f, %.3f]; dispersion %.1f on %d df, two-sided p = %.2f; P(N<=1) = %.1f%%"
+          % (lam, lo, hi, disp, T - 1, p2, 100 * np.exp(-lam) * (1 + lam)))
+
+frequency_register()
 
 if __name__ == "__main__":
     freq_sensitivity()

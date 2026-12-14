@@ -114,15 +114,32 @@ def table7():
 
 table7()
 
-# Frequency calibration from the event register (Section 4.3): lambda-hat, exact Poisson CI, dispersion test
-# Event register: the seven Kenyan statutory-management episodes of Tables 2 and 3 (year, month, insurer).
-# Compiled by hand from Gazette notices, court records and PCF, IRA and press notices (see Tables 2 and 3).
-EVENTS = [(2005, 7, "United Insurance"), (2009, 3, "Standard Assurance"), (2011, 9, "Blue Shield"),
-          (2013, 2, "Concord"), (2022, 4, "Resolution"), (2023, 12, "Xplico"), (2024, 8, "Invesco")]
+# Event register (Table 2 of the paper): the seven Kenyan statutory-management episodes, 2005 to 2024.
+# Single source for the table and for the frequency calculation below. Compiled from Gazette notices, court
+# records and PCF, IRA and press notices. Columns: no., insurer, approx. date, year, evidence, formal liquidation.
+EVENTS = [
+    (1, "United Insurance Co. Ltd", "July 2005", 2005,
+     "Moratorium declaration of 15 July 2005 as reproduced in Kenya Law (2019) para 23; PCF notice and press; Gazette appointment notice not inspected", "Subsequent"),
+    (2, "Standard Assurance Kenya Ltd", "March 2009", 2009,
+     "Kenya Gazette Notices 5233 (22 May 2009) and 3148 (27 March 2009); extensions 3418 to 3421", "Subsequent"),
+    (3, "Blue Shield Insurance Co. Ltd", "September 2011", 2011,
+     "Kenya Gazette Notice 11934 (23 September 2011); statutory management 16 September 2011", "Subsequent"),
+    (4, "Concord Insurance Co. Ltd", "6 February 2013", 2013,
+     "Kenya High Court records quoting Gazette Notice 2194 (15 February 2013)", "Subsequent"),
+    (5, "Resolution Insurance Co. Ltd", "April 2022", 2022,
+     "PCF public notice of 5 April 2022; Gazette Notice 569 for the liquidator", "January 2024"),
+    (6, "Xplico Insurance", "December 2023", 2023,
+     "IRA statement of 8 December 2023 as reproduced by PCF; Njaaga (2023)", "Not established"),
+    (7, "Invesco Assurance", "August 2024", 2024,
+     "IRA public notice, 14 August 2024 (earlier liquidation steps in 2023)", "Not completed within window"),
+]
 
 def frequency_register():
     from scipy.stats import chi2
-    years = [e[0] for e in EVENTS]
+    print("Table 2: event register")
+    for no, name, date, yr, ev, liq in EVENTS:
+        print("  %d | %s | %s | %s | liquidation: %s" % (no, name, date, ev, liq))
+    years = [e[3] for e in EVENTS]
     T = 20                                   # window 2005 to 2024
     counts = np.array([sum(1 for y in years if y == yr) for yr in range(2005, 2025)])
     k = counts.sum(); lam = k / T

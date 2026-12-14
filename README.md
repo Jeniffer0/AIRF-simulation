@@ -82,7 +82,7 @@ Table 6 (frequency, severity and common-shock stress) uses 10 million simulated 
 
 - The GitHub Actions workflow runs `AIRF_simulation_VERIFIED.R` (R 4.3, seed 2026) and then `AIRF_supplementary_checks.py` on every commit and uploads both outputs. The script prints its calibration checks; it does not stop the workflow if a check fails.
 - The R script uses the extracted ICL summary values as fixed inputs. `AIRF_supplementary_checks.py` reads the 2024 IRA workbook directly and reproduces the 33 ICL observations, the goodness-of-fit diagnostics of Section 2.3 (Shapiro-Wilk, Anderson-Darling, bootstrap Kolmogorov-Smirnov, AIC), the severity-CV sensitivity, and the frequency sensitivities (lambda = 0.25, 0.30 and 0.4706).
-- Table 7 of the paper is a deterministic illustration and is not produced by these scripts.
+- Table 7 of the paper (deterministic stress calculation) is reproduced by AIRF_supplementary_checks.py; the R script does not produce it.
 
 ---
 

@@ -86,6 +86,8 @@ Key appendices:
 
 Table A3 (frequency, severity and common-shock stress) uses 10 million simulated years and is printed by the same script. The earlier six-event register (lambda = 0.30) is run as a sensitivity.
 
+The tail output also prints rows marked "diagnostic, not in Table A3" (lambda = 0.110 and 0.653, which are the exact 95% limits of the superseded six-event register, and lambda = 0.15 and 0.225 from thinning). They are retained for transparency and are not used in the manuscript. The current seven-event 95% limits, 0.141 and 0.721, are the ones reported in Table A3.
+
 ## What is and is not verified
 
 - The GitHub Actions workflow runs `AIRF_simulation_VERIFIED.R` (R 4.3, seed 2026) and then `AIRF_supplementary_checks.py` on every commit and uploads both outputs. The script prints its calibration checks; it does not stop the workflow if a check fails.

@@ -152,12 +152,11 @@ cat(sprintf("Total IR  %.1f  [201,421.7] %s\n", total_ir_m, if(abs(total_ir_m-20
 mean_death_2024  <- 793084L  # KSh (Appendix 52 / Appendix 51, 2024)
 count_death_2024 <- 3598L
 mean_death_2023  <- 697557L  # KSh (Appendix 46 / Appendix 45, 2023)
-# 2023 count: Appendix 45 raw total row = 2,676; mean rounded to 697,557
-# using count=2,676 gives mean = total_amount / 2676; paper quotes 2,675.
-# Manuscript uses 2,675 as stated in IRA published table header; raw sum is 2,676.
-# Both values reported; primary table uses IRA-published count of 2,675.
-count_death_2023_pub <- 2675L   # IRA published table count
-count_death_2023_raw <- 2676L   # Appendix 45 raw total row
+# 2023 count: the Appendix 45 total row is fractional (2,675.64). The mean of
+# KSh 697,557 is the Appendix 46 total divided by this unrounded count; the
+# manuscript table shows the count rounded to 2,676.
+count_death_2023_pub <- 2675L   # truncated display of 2,675.64 (not used in the mean)
+count_death_2023_raw <- 2676L   # 2,675.64 rounded (Appendix 45 total row)
 
 cat(sprintf("Mean death 2024: KSh %d [793,084] %s\n", mean_death_2024, if(mean_death_2024==793084L)"✓" else "✗"))
 cat(sprintf("PCF adequacy:    %.1f%%   [63.1%%]  %s\n",
